@@ -362,6 +362,9 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
       </div>
     </div>
 
+    <!-- 实拍回填卡 + 命中率统计（PredLog 闭环，renderFbReview 动态渲染） -->
+    <div id="fbReview"></div>
+
     <!-- 全局气象模型选择（首页/详情页/机会日历/收藏地点共用同一模型）-->
     <div style="display:flex;align-items:center;gap:8px;margin:14px 0 4px;flex-wrap:wrap;">
       <span style="font-size:11.5px;color:#9ab8c8;"><span class="t" data-k="modelLabel">气象模型</span></span>
@@ -617,6 +620,7 @@ document.querySelectorAll('.ntab[data-page]').forEach(function(btn){
     var pageId=btn.getAttribute('data-page');
     document.getElementById(pageId).className='page on';
     CURRENT_PAGE=pageId;
+    if(pageId===PAGES.HOME){ try{ renderFbReview(); }catch(e){} } // 切回首页：检查待回填
     // 切换后下一帧重绘对应地图
     setTimeout(function(){
       if(PAGE_MAPS[pageId]) PAGE_MAPS[pageId].draw();
@@ -1139,6 +1143,149 @@ window.exportFeedback=function(){
   console.log('反馈数据 (复制下面这段保留):'); console.log(d);
   return JSON.parse(d);
 };
+
+// ══════════════════════════════════════════════════════════════════════
+// PredLog —— 预测→实拍回填闭环
+// ──────────────────────────────────────────────────────────────────────
+// 目的：让"预测 85 分"变成可校验的数字。每次「确认分析」自动记录未来 48h 内
+// 该模块的最佳窗口预测（legacy 分 + feature 分）；目标时刻过后，首页主动追问
+// 「实际如何」（🔥爆了/😐一般/❌没戏，一次点击）；样本 ≥10 条后展示：
+//   ① 各分数段的实际命中率（"80 分到底几成把握"）
+//   ② legacy vs feature 谁更接近实际（引擎之争由数据裁决，不再靠辩论）
+// 数据复用 feedback_v1 键（与既有即时反馈 👍/👎 共存：本闭环记录带 pending 标记；
+// 旧 good/bad 在统计时映射为 ok/miss，零迁移）。上限 300 条防膨胀。
+// ══════════════════════════════════════════════════════════════════════
+var PredLog = {
+  KEY:'feedback_v1',
+  _load:function(){ return lsParse(this.KEY,'[]')||[]; },
+  _save:function(arr){ lsSet(this.KEY, JSON.stringify(arr.slice(-300))); },
+  // 记录"未来 48h 最佳窗口"预测。scoreFn(row)→legacy 分；fscoreFn(row)→feature 分(可 null)。
+  recordBest:function(module, lat, lon, rows, scoreFn, fscoreFn){
+    try{
+      if(lat==null||lon==null||!rows||!rows.length) return;
+      var now=Date.now(), lim=now+48*3600*1000, best=null, bestSc=-1;
+      rows.forEach(function(r){
+        var t=new Date(r.time).getTime();
+        if(!(t>now && t<lim)) return;
+        var s=scoreFn(r); if(s==null||isNaN(s)) return;
+        if(s>bestSc){ bestSc=s; best=r; }
+      });
+      if(!best || bestSc<1) return;                       // 无未来窗口或全 0：不值得追问
+      var day=best.time.split('T')[0];
+      var key=[module,lat.toFixed(3),lon.toFixed(3),day].join('|');
+      var arr=this._load().filter(function(x){ return !(x.pending && x.key===key); }); // 重复分析→覆盖
+      var fs=null; try{ fs=fscoreFn?fscoreFn(best):null; }catch(e){}
+      arr.push({pending:true, key:key, module:module, lat:lat, lon:lon, date:day,
+        target:best.time, predicted:Math.round(bestSc), fscore:(fs!=null&&!isNaN(fs))?Math.round(fs):null,
+        actual:null, model:(typeof GLOBAL_MODEL!=='undefined'?GLOBAL_MODEL:null), ts:now});
+      this._save(arr);
+    }catch(e){}
+  },
+  // 待回填：目标时刻已过、未回答、未被跳过、3 天内（过期自动放弃追问）
+  dueReviews:function(){
+    var now=Date.now();
+    return this._load().filter(function(x){
+      if(!x.pending || x.actual!=null || x.dismissed) return false;
+      var t=new Date(x.target).getTime();
+      return t<now && (now-t)<3*24*3600*1000;
+    }).sort(function(a,b){ return new Date(b.target)-new Date(a.target); });
+  },
+  setOutcome:function(key, outcome){                      // 'burst'|'ok'|'miss'|'skip'
+    var arr=this._load();
+    arr.forEach(function(x){
+      if(x.pending && x.key===key){
+        if(outcome==='skip') x.dismissed=true;
+        else { x.actual=outcome; x.answeredTs=Date.now(); }
+      }
+    });
+    this._save(arr);
+  },
+  stats:function(){
+    // 三档→数值（旧 good/bad 兼容映射）：burst=90, ok/good=55, miss/bad=10
+    function val(a){ return a==='burst'?90 : (a==='ok'||a==='good')?55 : (a==='miss'||a==='bad')?10 : null; }
+    var done=this._load().filter(function(x){ return x.actual!=null && x.predicted!=null; });
+    if(!done.length) return {n:0};
+    var bands=[{lo:80,hi:101,label:'≥80分'},{lo:60,hi:80,label:'60-79'},{lo:40,hi:60,label:'40-59'},{lo:0,hi:40,label:'<40'}];
+    var bandStats=bands.map(function(b){
+      var g=done.filter(function(x){ return x.predicted>=b.lo && x.predicted<b.hi; });
+      var hit=g.filter(function(x){ return x.actual==='burst'||x.actual==='ok'||x.actual==='good'; }).length;
+      return {label:b.label, n:g.length, hitRate:g.length?Math.round(hit/g.length*100):null};
+    });
+    var both=done.filter(function(x){ return x.fscore!=null; });
+    var legErr=null, feaErr=null;
+    if(both.length>=3){
+      var le=0, fe=0;
+      both.forEach(function(x){ var v=val(x.actual); le+=Math.abs(x.predicted-v); fe+=Math.abs(x.fscore-v); });
+      legErr=Math.round(le/both.length); feaErr=Math.round(fe/both.length);
+    }
+    return {n:done.length, bands:bandStats, engineN:both.length, legErr:legErr, feaErr:feaErr};
+  }
+};
+
+// ── 首页回填卡 + 命中率统计卡 ──
+var MOD_LABEL={glow:'🔥 火烧云',cloud:'☁️ 云海',alps:'🏔️ 日照金山',star:'⭐ 星空'};
+function renderFbReview(){
+  var box=document.getElementById('fbReview');
+  if(!box) return;
+  var html='';
+  var due=PredLog.dueReviews();
+  if(due.length){
+    var d=due[0];
+    var dt=new Date(d.target);
+    var when=(dt.getMonth()+1)+'/'+dt.getDate()+' '+pad2(dt.getHours())+':'+pad2(dt.getMinutes());
+    html+='<div class="card" style="background:linear-gradient(135deg,rgba(167,139,250,0.08),rgba(78,205,196,0.05));border:1px solid rgba(167,139,250,0.3);padding:11px 13px;margin-bottom:12px;">'
+      +'<div style="font-size:11.5px;color:#a78bfa;font-weight:600;margin-bottom:4px;">📸 实拍回填'+(due.length>1?'（还有 '+(due.length-1)+' 条）':'')+'</div>'
+      +'<div style="font-size:11px;color:#9ab8c8;line-height:1.7;margin-bottom:8px;">'
+      +MOD_LABEL[d.module]+' · '+when+' · 当时预测 <b style="color:#f5c842;">'+d.predicted+'</b> 分'
+      +(d.fscore!=null?'<span style="color:#5a7a9a;font-size:9.5px;">（新引擎 '+d.fscore+'）</span>':'')
+      +'<br>实际拍到了吗？</div>'
+      +'<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+      +'<button class="fbr-btn" data-key="'+d.key+'" data-oc="burst" style="flex:1;min-width:70px;padding:7px 4px;border-radius:7px;border:1px solid rgba(245,66,66,0.35);background:rgba(245,66,66,0.08);color:#ff5555;cursor:pointer;font-size:11px;">🔥 爆了</button>'
+      +'<button class="fbr-btn" data-key="'+d.key+'" data-oc="ok" style="flex:1;min-width:70px;padding:7px 4px;border-radius:7px;border:1px solid rgba(245,200,66,0.35);background:rgba(245,200,66,0.06);color:#f5c842;cursor:pointer;font-size:11px;">😐 一般</button>'
+      +'<button class="fbr-btn" data-key="'+d.key+'" data-oc="miss" style="flex:1;min-width:70px;padding:7px 4px;border-radius:7px;border:1px solid rgba(90,122,154,0.35);background:rgba(90,122,154,0.08);color:#5a7a9a;cursor:pointer;font-size:11px;">❌ 没戏</button>'
+      +'<button class="fbr-btn" data-key="'+d.key+'" data-oc="skip" style="padding:7px 10px;border-radius:7px;border:1px solid var(--line);background:transparent;color:#3a5a7a;cursor:pointer;font-size:10px;">跳过</button>'
+      +'</div></div>';
+  }
+  var st=PredLog.stats();
+  if(st.n>=10){
+    html+='<div class="card" style="padding:11px 13px;margin-bottom:12px;">'
+      +'<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span style="font-size:11.5px;color:#4ecdc4;font-weight:600;">🎯 我的命中率（'+st.n+' 次实拍回填）</span>'
+      +'<button id="fbExportBtn" style="margin-left:auto;padding:2px 9px;border-radius:6px;border:1px solid var(--line-2);background:transparent;color:#5a7a9a;cursor:pointer;font-size:9.5px;">导出JSON</button></div>'
+      +'<div style="font-size:10.5px;color:#9ab8c8;line-height:1.9;">'
+      +st.bands.filter(function(b){return b.n>0;}).map(function(b){
+        return b.label+'：<b style="color:'+(b.hitRate>=60?'#22c55e':b.hitRate>=35?'#f5c842':'#ef4444')+';">'+b.hitRate+'%</b> 有收获 <span style="color:#3a5a7a;">('+b.n+'次)</span>';
+      }).join('　')
+      +'</div>'
+      +(st.legErr!=null
+        ? '<div style="font-size:10px;color:#9ab8c8;margin-top:6px;padding-top:6px;border-top:1px solid var(--line);">引擎对比（'+st.engineN+' 条双分样本，平均偏差越小越准）：旧引擎 <b style="color:#f5c842;">'+st.legErr+'</b> vs 新引擎 <b style="color:#a78bfa;">'+st.feaErr+'</b>'
+          +(Math.abs(st.legErr-st.feaErr)>=8?' → <b style="color:#4ecdc4;">'+(st.feaErr<st.legErr?'新':'旧')+'引擎更接近你的实拍</b>':' → 差距尚小，继续积累')
+          +'</div>'
+        : '<div style="font-size:9.5px;color:#3a5a7a;margin-top:5px;">引擎对比需要更多含双分的样本（当前 '+st.engineN+'/3）</div>')
+      +'<div id="fbExportOut" style="display:none;margin-top:7px;"></div>'
+      +'</div>';
+  } else if(st.n>0 && !due.length){
+    html+='<div style="font-size:9.5px;color:#3a5a7a;margin-bottom:10px;">📸 已积累 '+st.n+'/10 条实拍回填，满 10 条解锁命中率统计</div>';
+  }
+  box.innerHTML=html;
+}
+// 回填按钮事件（容器级委托，挂一次）
+document.addEventListener('click', function(e){
+  var b=e.target.closest && e.target.closest('.fbr-btn');
+  if(b){
+    PredLog.setOutcome(b.getAttribute('data-key'), b.getAttribute('data-oc'));
+    renderFbReview();                                     // 可能还有下一条待回填
+    return;
+  }
+  if(e.target && e.target.id==='fbExportBtn'){
+    var out=document.getElementById('fbExportOut');
+    if(out){
+      out.style.display='block';
+      out.innerHTML='<textarea readonly onclick="this.select()" style="width:100%;height:80px;background:var(--panel);border:1px solid var(--line);border-radius:6px;color:#9ab8c8;font-size:9px;padding:6px;">'
+        +(lsGet('feedback_v1','[]').replace(/</g,'&lt;'))+'</textarea>'
+        +'<div style="font-size:9px;color:#3a5a7a;margin-top:3px;">点击文本框全选，复制保存。这是你的实拍数据，别弄丢。</div>';
+    }
+  }
+});
 
 // ══════════════════════════════════════════
 // 通用免责说明卡(每个分析页顶部显示一次)
@@ -4346,6 +4493,7 @@ function runCloud(){
         r2.prob=calcCloud(r2,elev);r2.cloudBase=lclH(r2.temp,r2.dew);return r2;
       });
       hideLoad();renderCloud(rows,data.daily,elev);
+      try{ PredLog.recordBest('cloud',cST.lat,cST.lon,rows,function(r){return r.prob;},function(r){return FeatureModel.cloud(r,elev).score;}); }catch(e){}
       document.getElementById('cEmp').style.display='none';document.getElementById('cBNR').style.display='none';
     }).catch(function(e){hideLoad();showErr('cBNR','获取失败:'+e.message);});
 }
@@ -4593,6 +4741,7 @@ function runGlow(){
         return r;
       });
       hideLoad();renderGlow();gMap.draw();
+      try{ PredLog.recordBest('glow',gST.lat,gST.lon,gST.rows,function(r){return Math.max(r.srSc||0,r.ssSc||0);},function(r){return FeatureModel.glow(r,{}).score;}); }catch(e){}
       document.getElementById('gEmp').style.display='none';
     }).catch(function(e){hideLoad();showErr('gBNR','获取失败:'+e.message);});
 }
@@ -4941,6 +5090,7 @@ function runAlps(){
       });
       aST.rows=rows;aST.daily=data.daily;aST.peaks={high:pkHigh,mid:pkHigh,low:pkHigh,viewer:baseElev};
       hideLoad();renderAlps(aST.rows,aST.daily,aST.peaks);
+      try{ PredLog.recordBest('alps',aST.lat,aST.lon,aST.rows,function(r){return r.scHigh;},function(r){return FeatureModel.alps(r,pkHigh,baseElev,r.sol?r.sol.az:null).score;}); }catch(e){}
       document.getElementById('aEmp').style.display='none';
     }).catch(function(e){hideLoad();showErr('aCB','获取失败:'+e.message);});
 }
@@ -5565,6 +5715,7 @@ function runStar(){
         hideLoad();
         if(!ModuleRace.canRender('star',_tok)){ return; } // 预热期间已切页/新请求 → 丢弃
         renderStar(rows,data.daily,lp,nightAnalyses);
+        try{ PredLog.recordBest('star',sST.lat,sST.lon,rows,function(r){return r.starScore;},function(r){return FeatureModel.star(r,r.moonPh,lp,r.sunAlt).score;}); }catch(e){}
         document.getElementById('sEmp').style.display='none';
       }
 
@@ -7302,6 +7453,7 @@ setTimeout(wrapAdvParams, 0);
 
 // 初始化
 renderWiki();
+try{ renderFbReview(); }catch(e){}   // 启动即检查：有没有已到期的实拍回填要问
 
 </script>
 </body>
