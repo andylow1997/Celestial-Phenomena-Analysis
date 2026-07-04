@@ -1078,7 +1078,7 @@ function assessConfidence(opts){
 // ══════════════════════════════════════════
 // 用户反馈(localStorage,为后续接后端做准备)
 // ══════════════════════════════════════════
-function saveFeedback(module, lat, lon, date, predictedScore, actual, model, meta){
+function saveFeedback(module, lat, lon, date, predictedScore, actual, model, meta, grade){
   try {
     var key='feedback_v1';
     var arr=JSON.parse(localStorage.getItem(key)||'[]');
@@ -1088,6 +1088,7 @@ function saveFeedback(module, lat, lon, date, predictedScore, actual, model, met
       model: model || (typeof GLOBAL_MODEL!=='undefined'?GLOBAL_MODEL:'gfs_seamless'),
       ts: Date.now()
     };
+    if(grade) rec.grade=grade; // 细分档位：burst(大烧/大云海/通透) | ok(一般) | cloudblock(星空被云挡) | miss
     // 附带当时的气象明细（用于事后诊断"为什么高分却扑空"）
     if(meta && typeof meta==='object'){
       ['cLow','cMid','cHigh','cloud','vis','rh','wind','precip','dew'].forEach(function(k){
@@ -1100,10 +1101,41 @@ function saveFeedback(module, lat, lon, date, predictedScore, actual, model, met
     return true;
   } catch(e) { return false; }
 }
+// ── 模块化反馈档位：不只记录"看到/没看到"，还记录"看到的程度" ──
+// actual 仍保持 'good'|'bad' 二值（准确度页/PredLog 统计零迁移、零改动），
+// grade 记录细分档位，攒够样本后可校准"高分是否真的更常对应大烧/大云海"。
+var FB_GRADES={
+  glow:[
+    {g:'burst', a:'good', t:'🔥 大烧',     c:'#ff5555'},
+    {g:'ok',    a:'good', t:'🙂 一般烧',   c:'#f5c842'},
+    {g:'miss',  a:'bad',  t:'👎 没烧',     c:'#ef4444'}
+  ],
+  cloud:[
+    {g:'burst', a:'good', t:'🌊 大云海',   c:'#4ecdc4'},
+    {g:'ok',    a:'good', t:'🙂 一般云海', c:'#f5c842'},
+    {g:'miss',  a:'bad',  t:'👎 没云海',   c:'#ef4444'}
+  ],
+  alps:[
+    {g:'burst', a:'good', t:'🌄 全峰金红', c:'#f59e0b'},
+    {g:'ok',    a:'good', t:'🙂 局部染色', c:'#f5c842'},
+    {g:'miss',  a:'bad',  t:'👎 没染上',   c:'#ef4444'}
+  ],
+  star:[
+    {g:'burst',      a:'good', t:'✨ 通透银河', c:'#a78bfa'},
+    {g:'ok',         a:'good', t:'🙂 一般',     c:'#f5c842'},
+    {g:'cloudblock', a:'bad',  t:'☁️ 被云挡住', c:'#9ab8c8'},
+    {g:'miss',       a:'bad',  t:'👎 没看成',   c:'#ef4444'}
+  ]
+};
+function fbGradeText(module, grade){
+  var opts=FB_GRADES[module]; if(!opts) return null;
+  for(var i=0;i<opts.length;i++){ if(opts[i].g===grade) return opts[i].t; }
+  return null;
+}
 function feedbackButtonHTML(module, lat, lon, date, score, meta){
   var key=[module,lat.toFixed(3),lon.toFixed(3),date].join('|');
   // 低分场景特别引导：预测"没戏"但实际出现了，正是最该收集的"假阴性"数据
-  var prompt = score>=20 ? '实际看到了吗?' : '预测偏低 — 实际看到了吗?';
+  var prompt = score>=20 ? '实际如何?' : '预测偏低 — 实际如何?';
   // 把气象明细打包进 data-args，反馈时一并存档（vis 转 km，保留分层云量）
   var m = meta||{};
   var metaPack = {
@@ -1118,10 +1150,18 @@ function feedbackButtonHTML(module, lat, lon, date, score, meta){
   };
   var argsObj={m:module,lat:lat,lon:lon,d:date,s:score,meta:metaPack};
   var argsStr=JSON.stringify(argsObj).replace(/'/g,'&#39;');
+  // 按模块生成细分档位按钮；未知模块回退到通用 👍/👎
+  var opts = FB_GRADES[module] || [
+    {g:null, a:'good', t:'👍 看到了', c:'#22c55e'},
+    {g:null, a:'bad',  t:'👎 没看到', c:'#ef4444'}
+  ];
+  var btns = opts.map(function(o){
+    return '<button class="fb-btn" data-fb="'+o.a+'"'+(o.g?' data-grade="'+o.g+'"':'')+' data-key="'+key+'" data-args=\''+argsStr+'\''
+      +' style="padding:2px 8px;border-radius:5px;border:1px solid '+o.c+'55;background:'+o.c+'10;color:'+o.c+';cursor:pointer;font-size:10px;">'+o.t+'</button>';
+  }).join('');
   return '<div style="display:flex;gap:6px;align-items:center;margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.04);flex-wrap:wrap;">'
     +'<span style="font-size:9.5px;color:#5a7a9a;">'+prompt+'</span>'
-    +'<button class="fb-btn" data-fb="good" data-key="'+key+'" data-args=\''+argsStr+'\' style="padding:2px 8px;border-radius:5px;border:1px solid rgba(34,197,94,0.3);background:rgba(34,197,94,0.06);color:#22c55e;cursor:pointer;font-size:10px;">👍 看到了</button>'
-    +'<button class="fb-btn" data-fb="bad"  data-key="'+key+'" data-args=\''+argsStr+'\' style="padding:2px 8px;border-radius:5px;border:1px solid rgba(239,68,68,0.3);background:rgba(239,68,68,0.06);color:#ef4444;cursor:pointer;font-size:10px;">👎 没看到</button>'
+    +btns
     +'<span class="fb-thanks" data-key="'+key+'" style="display:none;font-size:9.5px;color:#4ecdc4;">✓ 已记录</span>'
     +'</div>';
 }
@@ -1132,7 +1172,8 @@ document.addEventListener('click', function(e){
   var args=JSON.parse(btn.getAttribute('data-args'));
   var fbType=btn.getAttribute('data-fb');
   var key=btn.getAttribute('data-key');
-  saveFeedback(args.m, args.lat, args.lon, args.d, args.s, fbType==='good'?'good':'bad', null, args.meta);
+  var grade=btn.getAttribute('data-grade')||null;
+  saveFeedback(args.m, args.lat, args.lon, args.d, args.s, fbType==='good'?'good':'bad', null, args.meta, grade);
   // 隐藏所有同 key 的按钮,显示"已记录"
   document.querySelectorAll('.fb-btn[data-key="'+key+'"]').forEach(function(b){b.style.display='none';});
   var th=document.querySelector('.fb-thanks[data-key="'+key+'"]'); if(th) th.style.display='inline';
@@ -3717,6 +3758,28 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
   finalScore = Math.round(finalScore * finalVetoMult);
   burstIndex = Math.round(burstIndex * horizonVeto.mult);
 
+  // ── 热带高分压缩（2026-07 反馈数据校准）──
+  // 实测反馈：吉隆坡（3°N）6/27、6/28 连续两天双模型给出 70-82 分全部扑空；热带样本中
+  // bad 事件的平均预测分高达 ~70，而温带 51 条反馈几乎没有高分误报。物理原因：9-25km
+  // 格点模型对热带傍晚局地对流（日落前 1-2 小时临时长出的低云墙）几乎无预报能力，
+  // 高分段在热带的可信度显著低于温带。
+  // 处理：① 对 60 分以上的部分做【单侧压缩】——只压高分段的过度自信，低分段一分不动
+  //         （"低分正确判没戏"的样本不受影响，如 6/29 吉隆坡 4-10 分判对）；
+  //       ② 对流信号明确时（CAPE 很高 / 高湿+中云多 = 傍晚对流前兆）追加乘性惩罚。
+  // 注意：这不能把误报翻成正确（同气候下 good/bad 天的预报输入几乎一样，格点数据
+  // 无法区分），但能把热带高分从"过度承诺"压回"值得关注"区间，降低白跑一趟的成本。
+  if(tropical>0.15){
+    var tropComp = 1 - tropical*0.45;   // tropical=1（赤道）→ 60 分以上的部分只保留 55%
+    if(finalScore>60) finalScore = Math.round(60 + (finalScore-60)*tropComp);
+    if(burstIndex>60) burstIndex = Math.round(60 + (burstIndex-60)*tropComp);
+    var convSig = (cape>=1800?0.15:0) + ((r.rh!=null && r.rh>=90 && cm>=40)?0.10:0);
+    if(convSig>0){
+      var convMult = 1 - tropical*convSig;
+      finalScore = Math.round(finalScore*convMult);
+      burstIndex = Math.round(burstIndex*convMult);
+    }
+  }
+
   return {
     final: finalScore, burst: burstIndex,
     cloud: Math.round(cloudScore), sun: Math.round(sunScore),
@@ -6262,8 +6325,10 @@ function renderHistory(){
   recent.forEach(function(x){
     var col=x.actual==='good'?'#22c55e':'#ef4444';
     var dt=new Date(x.ts);
+    // 优先显示细分档位（🔥大烧/🌊大云海/☁️被云挡住…），旧数据无 grade 则回退 👍/👎
+    var gTxt = x.grade ? fbGradeText(x.module, x.grade) : null;
     h+='<div style="display:flex;gap:8px;font-size:10.5px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.03);">'
-      +'<span style="width:18px;text-align:center;color:'+col+';">'+(x.actual==='good'?'👍':'👎')+'</span>'
+      +'<span style="width:'+(gTxt?'62':'18')+'px;text-align:center;color:'+col+';white-space:nowrap;">'+(gTxt||(x.actual==='good'?'👍':'👎'))+'</span>'
       +'<span style="color:#e8f4ff;width:75px;">'+modNames[x.module]+'</span>'
       +'<span style="font-family:monospace;color:#5a7a9a;width:55px;">'+x.predicted+'分</span>'
       +'<span style="color:#9ab8c8;flex:1;">'+x.date+' '+x.lat.toFixed(2)+','+x.lon.toFixed(2)+'</span>'
