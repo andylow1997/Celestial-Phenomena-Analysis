@@ -1166,6 +1166,22 @@ function fbGradeText(module, grade){
 }
 function feedbackButtonHTML(module, lat, lon, date, score, meta){
   var key=[module,lat.toFixed(3),lon.toFixed(3),date].join('|');
+  // 🔴防重复：反馈按过后原来只在当次会话隐藏，重新分析/刷新后按钮又出现，
+  //   同一天同一地点被重复反馈 → 同一事件在统计里被多次计权（截图实证：同日两条"大烧"）。
+  //   现在渲染前查历史：该 key 已有即时反馈 → 直接显示已记录的档位，不再给按钮。
+  try{
+    var _hist=lsParse('feedback_v1','[]')||[];
+    for(var _i=_hist.length-1;_i>=0;_i--){
+      var _r=_hist[_i];
+      if(_r && !_r.pending && _r.module===module && _r.date===date
+         && _r.lat!=null && Math.abs(_r.lat-lat)<0.0015 && Math.abs(_r.lon-lon)<0.0015){
+        var _t=(_r.grade?fbGradeText(module,_r.grade):null)||(_r.actual==='good'?'👍':'👎');
+        return '<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.04);">'
+          +'<span style="font-size:9.5px;color:#4ecdc4;">✓ 已记录：'+_t+'</span>'
+          +'<span style="font-size:9px;color:#3a5a7a;margin-left:6px;">（同一天同一地点只计一次）</span></div>';
+      }
+    }
+  }catch(e){}
   // 低分场景特别引导：预测"没戏"但实际出现了，正是最该收集的"假阴性"数据
   var prompt = score>=20 ? '实际如何?' : '预测偏低 — 实际如何?';
   // 把气象明细打包进 data-args，反馈时一并存档（vis 转 km，保留分层云量）
@@ -1283,9 +1299,16 @@ var PredLog = {
     this._save(arr);
   },
   stats:function(){
-    // 三档→数值（旧 good/bad 兼容映射）：burst=90, ok/good=55, miss/bad=10
-    function val(a){ return a==='burst'?90 : (a==='ok'||a==='good')?55 : (a==='miss'||a==='bad')?10 : null; }
-    var done=this._load().filter(function(x){ return x.actual!=null && x.predicted!=null; });
+    // 三档→数值：burst=90, ok/good=55, 其余(miss/bad/cloudblock)=10
+    // 🔴修复：优先读细分档位 grade —— 即时反馈按"🔥大烧"存的是 {actual:'good',grade:'burst'}，
+    //   原来只看 actual → 大烧被按 55 计，引擎偏差被系统性低估。
+    function val(x){
+      var g = x.grade || x.actual;
+      if(g==='burst') return 90;
+      if(g==='ok'||g==='good') return 55;
+      return 10;                                   // miss / bad / cloudblock
+    }
+    var done=this._load().filter(function(x){ return x.actual!=null && x.predicted!=null && !x.dismissed; });
     if(!done.length) return {n:0};
     var bands=[{lo:80,hi:101,label:'≥80分'},{lo:60,hi:80,label:'60-79'},{lo:40,hi:60,label:'40-59'},{lo:0,hi:40,label:'<40'}];
     var bandStats=bands.map(function(b){
@@ -1297,7 +1320,7 @@ var PredLog = {
     var legErr=null, feaErr=null;
     if(both.length>=3){
       var le=0, fe=0;
-      both.forEach(function(x){ var v=val(x.actual); le+=Math.abs(x.predicted-v); fe+=Math.abs(x.fscore-v); });
+      both.forEach(function(x){ var v=val(x); le+=Math.abs(x.predicted-v); fe+=Math.abs(x.fscore-v); });
       legErr=Math.round(le/both.length); feaErr=Math.round(fe/both.length);
     }
     return {n:done.length, bands:bandStats, engineN:both.length, legErr:legErr, feaErr:feaErr};
@@ -6233,33 +6256,83 @@ function renderWiki(){
 // ══════════════════════════════════════════════════════════════════════
 // 📈 准确度页 — 反馈数据分析
 // ══════════════════════════════════════════════════════════════════════
+// ══════════════════════════════════════════════════════════════════════
+// 🔴 fbDataset —— feedback_v1 的统一统计视图
+// ──────────────────────────────────────────────────────────────────────
+// feedback_v1 里共存两类记录（设计如此，为了 PredLog 与即时反馈共享样本池）：
+//   A. 即时反馈（分析页 🔥大烧/🙂一般/👎没 按钮）: {actual:'good'|'bad', grade:'burst'|'ok'|'miss'|'cloudblock'}
+//   B. 回填闭环（首页 🔥爆了/😐一般/❌没戏 卡）  : {pending:true, actual:null→'burst'|'ok'|'miss'}
+// 曾经的 Bug：准确度页只按 A 的口径读 actual==='good' ——
+//   · B 的 'burst'（爆了！预测大成功）被判成 actual!=='good' → 显示👎、统计记为"预测失败"
+//   · B 的 pending（actual=null，事件还没发生）也被渲染成👎并计入准确率分母
+//   → 用户按"爆了"看到👎、准确率被系统性稀释拉低。
+// 本函数把两类规格化为同一结构，pending/dismissed 单独剥离，所有统计消费方只用这里的输出。
+//   _ok       : 是否"拍到了"（burst/ok/good → true；miss/bad → false）
+//   _gradeKey : 档位键（burst/ok/miss/cloudblock），可喂给 fbGradeText 取展示文案
+//   _ts       : 排序时间（回填记录优先用回答时刻 answeredTs，而非分析时刻 ts）
+function fbDataset(){
+  var arr=lsParse('feedback_v1','[]')||[];
+  var answered=[], waiting=0;
+  arr.forEach(function(x){
+    if(x==null || x.predicted==null || x.module==null) return;
+    if(x.pending){
+      if(x.dismissed) return;                       // 用户主动跳过：不统计、不提示
+      if(x.actual==null){ waiting++; return; }      // 待回填：只计数提示，绝不进统计
+      answered.push(Object.assign({}, x, {
+        _ok:(x.actual==='burst'||x.actual==='ok'),
+        _gradeKey:x.actual,                          // burst/ok/miss 与档位键同名，可直接复用
+        _src:'review',
+        _ts:x.answeredTs||x.ts
+      }));
+    } else {
+      answered.push(Object.assign({}, x, {
+        _ok:x.actual==='good',
+        _gradeKey:x.grade||null,
+        _src:'instant',
+        _ts:x.ts
+      }));
+    }
+  });
+  return {answered:answered, waiting:waiting};
+}
+// 档位 → 颜色（列表展示用；burst 红橙=高光时刻，ok 黄，miss/cloudblock 灰红）
+function fbGradeColor(gradeKey, ok){
+  if(gradeKey==='burst') return '#ff5555';
+  if(gradeKey==='ok') return '#f5c842';
+  if(gradeKey==='cloudblock') return '#9ab8c8';
+  if(gradeKey==='miss') return '#ef4444';
+  return ok ? '#22c55e' : '#ef4444';
+}
+
 function renderHistory(){
-  var raw=lsGet('feedback_v1','[]');
-  var arr=JSON.parse(raw);
+  var ds=fbDataset();
+  var arr=ds.answered;
   var modNames={glow:'🔥火烧云',cloud:'☁️云海',alps:'🏔️日照金山',star:'⭐星空/银河'};
   var h='';
 
   if(!arr.length){
     h='<div class="card" style="text-align:center;padding:30px 16px;color:#5a7a9a;line-height:1.9;">'
       +'<div style="font-size:42px;opacity:.3;margin-bottom:8px;">📈</div>'
-      +'<div style="font-size:12.5px;color:#e8f4ff;margin-bottom:6px;">还没有反馈数据</div>'
-      +'<div style="font-size:11px;">在各模块的分析结果里按 <b style="color:#22c55e;">👍 看到了</b> 或 <b style="color:#ef4444;">👎 没看到</b><br>积累 10+ 条后这里就有统计了</div>'
+      +'<div style="font-size:12.5px;color:#e8f4ff;margin-bottom:6px;">还没有可统计的反馈</div>'
+      +(ds.waiting?'<div style="font-size:11px;color:#a78bfa;">⏳ 有 '+ds.waiting+' 条预测等待实拍回填（回首页回答"实际拍到了吗"）</div>':'')
+      +'<div style="font-size:11px;">在各模块的分析结果里按 <b style="color:#22c55e;">🔥/🙂</b> 或 <b style="color:#ef4444;">👎</b><br>积累 10+ 条后这里就有统计了</div>'
       +'</div>';
     document.getElementById('histRes').innerHTML=h;
     return;
   }
 
   // 总体统计
-  // ── 命中率 = 预测与实际「是否一致」的比例，而不是单纯 👍 占比 ──
-  //   · 预测分高（≥50）且实际看到了 👍  → 预测正确 ✓
-  //   · 预测分低（<50）且实际没看到 👎  → 预测正确 ✓（算法正确判断"拍不到"，不该扣分）
-  //   · 其余两种（高分没看到 / 低分却看到）→ 预测失败 ✗
+  // ── 命中率 = 预测与实际「是否一致」的比例 ──
+  //   · 预测分高（≥50）且实际拍到了（good/burst/ok）→ 预测正确 ✓
+  //   · 预测分低（<50）且实际没拍到（bad/miss）    → 预测正确 ✓（算法正确判断"拍不到"）
+  //   · 其余两种（高分没拍到 / 低分却拍到）→ 预测失败 ✗
+  // 🔴修复：统一走 fbDataset 的 _ok（burst/ok 也算"拍到"），pending 已在上游剥离不进分母。
   var PRED_TH = 50; // 预测正负分界
   var total=arr.length;
-  var goods=arr.filter(function(x){return x.actual==='good';});
-  var bads=arr.filter(function(x){return x.actual==='bad';});
+  var goods=arr.filter(function(x){return x._ok;});
+  var bads=arr.filter(function(x){return !x._ok;});
   function isCorrect(x){
-    return (x.predicted>=PRED_TH && x.actual==='good') || (x.predicted<PRED_TH && x.actual==='bad');
+    return (x.predicted>=PRED_TH && x._ok) || (x.predicted<PRED_TH && !x._ok);
   }
   var corrects=arr.filter(isCorrect);
   var hitRate = total>0 ? (corrects.length/total*100).toFixed(1) : 0;
@@ -6268,14 +6341,15 @@ function renderHistory(){
 
   h+='<div class="card" style="background:linear-gradient(135deg,rgba(34,197,94,0.08),rgba(78,205,196,0.04));border-color:rgba(34,197,94,0.3);padding:11px 13px;">'
     +'<div style="font-size:12.5px;font-weight:600;color:#22c55e;">📈 总体准确度</div>'
+    +(ds.waiting?'<div style="font-size:10px;color:#a78bfa;margin-top:4px;">⏳ 另有 <b>'+ds.waiting+'</b> 条预测待实拍回填（回首页回答后计入统计）</div>':'')
     +'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:9px;">'
-    +'<div style="text-align:center;padding:8px;background:rgba(255,255,255,0.03);border-radius:7px;"><div style="font-size:9px;color:#5a7a9a;">总反馈</div><div style="font-family:monospace;font-size:20px;font-weight:700;color:#4ecdc4;">'+total+'</div></div>'
+    +'<div style="text-align:center;padding:8px;background:rgba(255,255,255,0.03);border-radius:7px;"><div style="font-size:9px;color:#5a7a9a;">有效反馈</div><div style="font-family:monospace;font-size:20px;font-weight:700;color:#4ecdc4;">'+total+'</div></div>'
     +'<div style="text-align:center;padding:8px;background:rgba(34,197,94,0.05);border-radius:7px;border:1px solid rgba(34,197,94,0.2);"><div style="font-size:9px;color:#5a7a9a;">预测准确率</div><div style="font-family:monospace;font-size:20px;font-weight:700;color:#22c55e;">'+hitRate+'%</div></div>'
-    +'<div style="text-align:center;padding:8px;background:rgba(167,139,250,0.05);border-radius:7px;border:1px solid rgba(167,139,250,0.2);"><div style="font-size:9px;color:#5a7a9a;">👍平均预测分</div><div style="font-family:monospace;font-size:20px;font-weight:700;color:#a78bfa;">'+avgGoodScore+'</div></div>'
+    +'<div style="text-align:center;padding:8px;background:rgba(167,139,250,0.05);border-radius:7px;border:1px solid rgba(167,139,250,0.2);"><div style="font-size:9px;color:#5a7a9a;">拍到时平均预测分</div><div style="font-family:monospace;font-size:20px;font-weight:700;color:#a78bfa;">'+avgGoodScore+'</div></div>'
     +'</div>';
   if(bads.length){
     h+='<div style="font-size:10.5px;color:#9ab8c8;margin-top:9px;line-height:1.7;">'
-      +'👎 失败案例平均预测分 <b style="color:#ef4444;">'+avgBadScore+'</b>。<br>'
+      +'没拍到的案例平均预测分 <b style="color:#ef4444;">'+avgBadScore+'</b>。<br>'
       +(parseFloat(avgBadScore) > 50 ? '<b style="color:#f59e0b;">⚠️ 失败案例平均分偏高，说明算法在该区域有"系统性高估"倾向。</b>' : '失败案例平均分较低，说明算法在低分段判断准确。')
       +'</div>';
   }
@@ -6285,7 +6359,7 @@ function renderHistory(){
   var nowMs=Date.now();
   function rateInWindow(days){
     var cut=nowMs - days*86400000;
-    var sub=arr.filter(function(x){return (x.ts||0)>=cut;});
+    var sub=arr.filter(function(x){return (x._ts||0)>=cut;});
     if(!sub.length) return {rate:null, n:0};
     return {rate:(sub.filter(isCorrect).length/sub.length*100), n:sub.length};
   }
@@ -6339,12 +6413,10 @@ function renderHistory(){
   ['glow','cloud','alps','star'].forEach(function(mk){
     var modArr=arr.filter(function(x){return x.module===mk;});
     if(!modArr.length) return;
-    var modGoods=modArr.filter(function(x){return x.actual==='good';});
     var modRate=(modArr.filter(isCorrect).length/modArr.length*100).toFixed(1);
-    var avgPred=modArr.reduce(function(a,x){return a+x.predicted;},0)/modArr.length;
-    // 偏差：预测好但实际没看到 vs 预测低但实际看到了
-    var falsePositives = modArr.filter(function(x){return x.predicted>=60 && x.actual==='bad';}).length;
-    var falseNegatives = modArr.filter(function(x){return x.predicted<40 && x.actual==='good';}).length;
+    // 偏差：预测好但实际没拍到 vs 预测低但实际拍到了（🔴 用 _ok 规格化口径）
+    var falsePositives = modArr.filter(function(x){return x.predicted>=60 && !x._ok;}).length;
+    var falseNegatives = modArr.filter(function(x){return x.predicted<40 && x._ok;}).length;
     var rateCol=modRate>=70?'#22c55e':modRate>=50?'#f5c842':'#fb923c';
     h+='<div style="display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid rgba(255,255,255,0.04);">'
       +'<span style="width:90px;font-size:11.5px;color:#e8f4ff;">'+modNames[mk]+'</span>'
@@ -6361,13 +6433,13 @@ function renderHistory(){
   });
   h+='</div>';
 
-  // 按地区拆分（4 位经纬度精度，约 10km 范围）
+  // 按地区拆分（1 位经纬度精度，约 10km 范围）
   var byLoc={};
   arr.forEach(function(x){
     var k=x.lat.toFixed(1)+','+x.lon.toFixed(1);
     if(!byLoc[k]) byLoc[k]={total:0,good:0,correct:0,sumPred:0,lat:x.lat,lon:x.lon};
     byLoc[k].total++;
-    if(x.actual==='good') byLoc[k].good++;
+    if(x._ok) byLoc[k].good++;                        // 🔴 burst/ok 也算"拍到"
     if(isCorrect(x)) byLoc[k].correct++;
     byLoc[k].sumPred+=x.predicted;
   });
@@ -6390,18 +6462,23 @@ function renderHistory(){
   }
 
   // 最近 10 条反馈
+  // 🔴修复：回填记录（🔥爆了/😐一般/❌没戏）的 actual 是 burst/ok/miss——
+  //   与档位键同名，直接喂 fbGradeText 取模块化文案（glow 的 burst → "🔥 大烧"）；
+  //   颜色按档位而非二值 good/bad；来源加标注区分「📸回填」与「⚡即时」。
   h+='<div class="card" style="padding:10px 12px;">';
   h+='<h3 style="font-size:12px;color:#9ab8c8;">📝 最近反馈</h3>';
-  var recent=arr.slice().sort(function(a,b){return b.ts-a.ts;}).slice(0,10);
+  if(ds.waiting){
+    h+='<div style="font-size:10px;color:#a78bfa;padding:4px 0 6px;border-bottom:1px solid rgba(255,255,255,0.03);">⏳ '+ds.waiting+' 条预测待实拍回填 — 目标时刻过后回首页回答「实际拍到了吗」</div>';
+  }
+  var recent=arr.slice().sort(function(a,b){return (b._ts||0)-(a._ts||0);}).slice(0,10);
   recent.forEach(function(x){
-    var col=x.actual==='good'?'#22c55e':'#ef4444';
-    var dt=new Date(x.ts);
-    // 优先显示细分档位（🔥大烧/🌊大云海/☁️被云挡住…），旧数据无 grade 则回退 👍/👎
-    var gTxt = x.grade ? fbGradeText(x.module, x.grade) : null;
-    h+='<div style="display:flex;gap:8px;font-size:10.5px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.03);">'
-      +'<span style="width:'+(gTxt?'62':'18')+'px;text-align:center;color:'+col+';white-space:nowrap;">'+(gTxt||(x.actual==='good'?'👍':'👎'))+'</span>'
+    var gTxt = x._gradeKey ? fbGradeText(x.module, x._gradeKey) : null;
+    var col = fbGradeColor(x._gradeKey, x._ok);
+    h+='<div style="display:flex;gap:8px;font-size:10.5px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.03);align-items:center;">'
+      +'<span style="width:'+(gTxt?'62':'18')+'px;text-align:center;color:'+col+';white-space:nowrap;">'+(gTxt||(x._ok?'👍':'👎'))+'</span>'
       +'<span style="color:#e8f4ff;width:75px;">'+modNames[x.module]+'</span>'
-      +'<span style="font-family:monospace;color:#5a7a9a;width:55px;">'+x.predicted+'分</span>'
+      +'<span style="font-family:monospace;color:#5a7a9a;width:42px;">'+x.predicted+'分</span>'
+      +'<span style="font-size:8.5px;color:#3a5a7a;width:34px;">'+(x._src==='review'?'📸回填':'⚡即时')+'</span>'
       +'<span style="color:#9ab8c8;flex:1;">'+x.date+' '+x.lat.toFixed(2)+','+x.lon.toFixed(2)+'</span>'
     +'</div>';
   });
