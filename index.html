@@ -642,7 +642,7 @@ var AppState = {
 };
 
 // ══ 页面切换 ══
-var CURRENT_PAGE=PAGES.CLOUD; // ← 记录当前页,resize 时只重绘当前页的地图（AppState.currentPage 为新入口）
+var CURRENT_PAGE=PAGES.HOME; // ← 记录当前页,resize 时只重绘当前页地图。初始=首页（着陆页；旧值 pgCloud 是云海还是默认页时的遗留）
 var PAGE_MAPS={}; // ← 延迟绑定的 map 实例引用,切换页面时调用对应 .draw()（AppState.pageMaps）
 document.querySelectorAll('.ntab[data-page]').forEach(function(btn){
   btn.addEventListener('click',function(){
@@ -3176,6 +3176,13 @@ var CONFIG = {
     burstGoldenBandBonus: 12,// 爆烧：高云命中 35-50% 黄金窄带加成
     burstContrastBonus: 6,   // 爆烧：高云适中+低云稀少 反差加成
     canvasGate: { min:8, mid:15, high:25, full:35 }, // 画布门控阈值（高云+中云×0.6）
+    // ── AOD 气溶胶消光门控（CAMS 550nm 柱 AOD）──
+    // 物理：火烧云的光必须在日出/日落时沿近地长光程(airmass 10-20 倍)穿透大气才能染到高云。
+    // 边界层气溶胶直接消光这束光——AOD 高 = 太阳"提前熄灭"、霞色发闷发灰。
+    // 曲线刻意保守（首版宁可漏罚不可错杀，江浙 AOD 0.4-0.5 的轻霾天仍出过大烧，
+    // 等 PredLog 攒够带 AOD 的样本再收紧）：
+    //   ≤ok 无罚；ok→hazy 1.0→0.85；hazy→heavy 0.85→0.55；heavy→severe 0.55→0.30；≥severe 到底
+    aod: { ok:0.40, hazy:0.70, heavy:1.10, severe:1.60, floor:0.30, burstExp:1.25 },
     precipHardCap: 10,       // 当前正在显著降雨(>0.5)时主指数/爆烧硬封顶
     tropicalLatSpan: 28      // 热带↔温带平滑过渡的纬度跨度
   },
@@ -3196,6 +3203,12 @@ var CONFIG = {
     },
     // 850hPa 高空风惩罚（撕散云海顶面）单位 km/h
     w850: { strong:54, mid:40, light:28, strongMult:0.60 },
+    // ── 辐射雾前兆序列特征（单侧加成，只加不减）──
+    // 物理：辐射雾/山谷云海最强的前兆是"前一日傍晚降雨（湿源入土）→ 夜间晴空（长波辐射
+    // 冷却不被云被打断）→ 凌晨静风（雾层不被搅散）"三连。逐时独立评分看不到这个跨小时序列。
+    // 刻意单侧：平流雾/海雾不需要这套前兆，缺前兆不罚分，避免误杀沿海场景。
+    radFog: { rainMin:0.3, rainMax:15, clearFrac:0.6, clearCloud:45, calmWind:12,
+              strongMult:1.18, midMult:1.10, weakMult:1.06 },
     scoreCap: 98             // 云海封顶
   },
   // ── 星空 (calcStar) ──
@@ -3310,9 +3323,12 @@ var FeatureModel = {
       cloud:{v:fCloud, w:0.34}, sun:{v:fSun, w:0.22},
       air:{v:fAir, w:0.16}, moist:{v:fMoist, w:0.12}
     };
-    var base = weightedGeoMean(parts) * gateHorizon * rainAdj;
+    // AOD 消光门控：与 legacy 引擎共用同一条曲线（glowAodGate），保证 A/B 对比
+    // 建立在相同的数据基础上；r.aod 为空时中性 1.0。
+    var gAod = glowAodGate(r.aod).mult;
+    var base = weightedGeoMean(parts) * gateHorizon * rainAdj * gAod;
     return { score: Math.round(clamp01(base)*100),
-             features:{cloud:fCloud,sun:fSun,air:fAir,moist:fMoist,horizon:gateHorizon,rainAdj:rainAdj} };
+             features:{cloud:fCloud,sun:fSun,air:fAir,moist:fMoist,horizon:gateHorizon,rainAdj:rainAdj,aod:gAod} };
   },
   // ── 云海（二：用云底+逆温，100%云量不再误扣）──
   cloud: function(r, elev){
@@ -3339,8 +3355,17 @@ var FeatureModel = {
       cover:{v:fCover,w:0.16}, humid:{v:fHumid,w:0.20}, wind:{v:fWind,w:0.16}
     };
     var rainAdj = (r.precip!=null && r.precip>0.5)?0.4:1.0;
-    return { score: Math.round(clamp01(weightedGeoMean(parts)*rainAdj)*100),
-             features:{inv:fInv,sat:fSat,elevAdv:fElev,cover:fCover,humid:fHumid,wind:fWind} };
+    // 辐射雾前兆（与 legacy 同一套判据/系数，A/B 对比同数据基础；单侧只加不减）
+    var radAdj=1.0;
+    if(r.prevEveRain!=null && r.nightClearFrac!=null){
+      var RF2=CONFIG.cloud.radFog;
+      var rOK=r.prevEveRain>=RF2.rainMin && r.prevEveRain<=RF2.rainMax;
+      var cOK=r.nightClearFrac>=RF2.clearFrac;
+      if(rOK && cOK) radAdj = (r.wind!=null && r.wind<RF2.calmWind)?RF2.strongMult:RF2.midMult;
+      else if(rOK) radAdj = RF2.weakMult;
+    }
+    return { score: Math.round(clamp01(weightedGeoMean(parts)*rainAdj*radAdj)*100),
+             features:{inv:fInv,sat:fSat,elevAdv:fElev,cover:fCover,humid:fHumid,wind:fWind,radAdj:radAdj} };
   },
   // ── 星空（三：本就接近乘法，这里全连续）──
   star: function(r, moonPh, lp, sunAlt){
@@ -3619,6 +3644,20 @@ function calcCloud(r, elev){
     else if(w850kmh > cw850.mid) qualityMult *= cw850.strongMult + (cw850.strong-w850kmh)/(cw850.strong-cw850.mid)*0.30; // 强/中之间：0.6→0.9 过渡（分母派生自CONFIG，改阈值曲线不断裂）
     else if(w850kmh > cw850.light) qualityMult *= 0.90 + (cw850.mid-w850kmh)/(cw850.mid-cw850.light)*0.10; // 中/轻之间：0.9→1.0 轻微
   }
+  // ── 10. 辐射雾前兆序列加成（单侧，只加不减；详见 CONFIG.cloud.radFog 注释）──
+  // "前夜适量降雨(湿源) + 夜间大部晴空(辐射冷却) + 凌晨静风(不搅散)"三连是辐射雾
+  // 最强的跨小时前兆。三连全中 ×1.18；缺静风 ×1.10；只中湿源、或晴空+近饱和 ×1.06。
+  // 数据不足(首日无昨天数据/非清晨时段) → 中性 1.0；平流雾/海雾无前兆也不罚。
+  var RF=CONFIG.cloud.radFog;
+  var radMult=1.0; r.radFogSetup=null;
+  if(r.prevEveRain!=null && r.nightClearFrac!=null){
+    var rainOK  = r.prevEveRain>=RF.rainMin && r.prevEveRain<=RF.rainMax;
+    var clearOK = r.nightClearFrac>=RF.clearFrac;
+    var calmOK  = r.wind!=null && r.wind<RF.calmWind;
+    if(rainOK && clearOK){ radMult = calmOK?RF.strongMult:RF.midMult; r.radFogSetup = calmOK?'strong':'mid'; }
+    else if(rainOK || (clearOK && dewDiff<3)){ radMult = RF.weakMult; }
+  }
+  qualityMult *= radMult;
   var score = Math.round(Math.min(CONFIG.cloud.scoreCap, Math.max(0, base*qualityMult)));
   r.inversion = invAnalysis; // 挂载到行对象上，供页面展示"逆温/温湿差"判定细节
   return score;
@@ -3725,6 +3764,32 @@ function applyHorizonLowCloudVeto(cLow, sunAz){
         : severity==='heavy' ? '重度遮挡，太阳大概率被完全挡住，几乎不可能出现大爆发'
         : '地平线基本被低云封死，阳光无法穿透，爆烧概率清零')
   };
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// 🌫️ glowAodGate —— 气溶胶光学厚度(AOD 550nm) → 火烧云消光门控
+// ──────────────────────────────────────────────────────────────────────
+// 数据源：Open-Meteo Air Quality API（CAMS 全球模式，~40km 格点，预报 5 天）。
+// 摄影语义（结合米氏散射物理 + 华东实拍经验）：
+//   AOD ≤0.15  高原/雨后级通透 —— 霞色纯净，渐变干净利落
+//   0.15-0.40  理想区 —— 散射体充足，红橙饱和度最高，经典"大烧"区间
+//   0.40-0.70  轻霾 —— 低角度长光程下开始可见消光，霞色略"闷"，打 ~85 折
+//   0.70-1.10  中重霾 —— 太阳未及地平线就"提前熄灭"，高云染不透，压到 ~55%
+//   1.10-1.60  重霾/沙尘 —— 基本闷死，压到 ~30%
+//   ≥1.60      到底 0.30（不归零：沙尘暴日落偶有"血红闷烧"的特殊场景）
+// 爆烧指数用更狠的曲线（mult^1.25）：爆烧的定义就是"通透+染色同时顶级"，对消光更敏感。
+// aod==null（API 失败/超出 CAMS 5 天预报期/首页未接入）→ 中性 1.0，绝不因缺数据罚分。
+// ══════════════════════════════════════════════════════════════════════
+function glowAodGate(aod){
+  var A = CONFIG.glow.aod;
+  if(aod==null || isNaN(aod)) return {mult:1.0, label:null, color:null, level:'nodata'};
+  var m, lv, lb, co;
+  if(aod<=A.ok){ m=1.0; lv='clean'; lb=aod<=0.15?'极通透':'通透理想'; co='#22c55e'; }
+  else if(aod<=A.hazy){ m=1.0-(aod-A.ok)/(A.hazy-A.ok)*0.15; lv='light'; lb='轻霾'; co='#f5c842'; }
+  else if(aod<=A.heavy){ m=0.85-(aod-A.hazy)/(A.heavy-A.hazy)*0.30; lv='mid'; lb='中度霾'; co='#fb923c'; }
+  else if(aod<=A.severe){ m=0.55-(aod-A.heavy)/(A.severe-A.heavy)*0.25; lv='heavy'; lb='重霾'; co='#ef4444'; }
+  else { m=A.floor; lv='severe'; lb='重霾/沙尘'; co='#ef4444'; }
+  return {mult:Math.max(A.floor,m), label:lb, color:co, level:lv};
 }
 
 function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
@@ -3846,6 +3911,12 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
   else canvasGate = 1.0;                                  // ≥full：画布充足，不压制
   finalScore = finalScore * canvasGate;
 
+  // ── AOD 气溶胶消光门控（详见 glowAodGate 注释）──
+  // 与画布门控是两个独立的物理机制：画布=有没有云可染，AOD=光能不能穿透大气去染。
+  // 串联相乘；r.aod 为空（首页/日历/共识路径或 API 失败）时 mult=1.0 完全中性。
+  var aodG = glowAodGate(r.aod);
+  finalScore = finalScore * aodG.mult;
+
   if(r.precip>0.5) finalScore=Math.min(finalScore,GL.precipHardCap); // 当前正在显著降雨：物理硬约束
   finalScore = Math.round(Math.max(0, finalScore));
 
@@ -3855,6 +3926,8 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
   var contrastBonus = (ch>=20&&cl<=10) ? GL.burstContrastBonus : 0;        // 高云适中+低云稀少→层次反差
   var burstIndex = Math.round(Math.max(0, Math.min(100, burstRaw+goldenBandBonus+contrastBonus)));
   burstIndex = Math.round(burstIndex * canvasGate); // 同样的画布门控：没云不可能爆烧
+  // 爆烧对通透度更敏感（爆烧=通透+染色同时顶级），AOD 门控用更陡的 mult^1.25
+  burstIndex = Math.round(burstIndex * Math.pow(aodG.mult, GL.aod.burstExp));
   if(r.precip>0.5) burstIndex=Math.min(burstIndex,GL.precipHardCap); // 与火烧云指数同样的实时硬约束
 
   // 地平线低云一票否决：太阳本体若在地平线附近被低云挡住，无论高云多漂亮都不可能"爆烧"，
@@ -3896,7 +3969,8 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
     cloud: Math.round(cloudScore), sun: Math.round(sunScore),
     atmosphere: Math.round(atmosphereScore), storm: Math.round(stormScore),
     elev: elev, az: r.sol?r.sol.az:null, tropical: tropical, inWin: true,
-    horizonVeto: horizonVeto
+    horizonVeto: horizonVeto,
+    aod: (r.aod!=null?r.aod:null), aodGate: aodG   // 供报告展示"通透度打折"因果
   };
 }
 function calcGlow(r, minFromSun, isSunrise, prevRainBonus, lat){
@@ -4665,10 +4739,12 @@ function runCloud(){
   showLoad('获取云海气象数据…');
   cachedFetch('https://api.open-meteo.com/v1/forecast?latitude='+cST.lat+'&longitude='+cST.lon
     +'&hourly=temperature_2m,relativehumidity_2m,cloudcover,cloudcover_low,cloudcover_mid,cloudcover_high,precipitation,windspeed_10m,windgusts_10m,weathercode,dewpoint_2m,surface_pressure,temperature_850hPa,relativehumidity_850hPa,windspeed_850hPa,temperature_700hPa,relativehumidity_700hPa,temperature_500hPa,relativehumidity_500hPa,freezinglevel_height'
-    +'&daily=sunrise,sunset&models='+cST.model+'&timezone=auto&forecast_days=7', {model:cST.model})
+    +'&daily=sunrise,sunset&models='+cST.model+'&timezone=auto&forecast_days=7&past_days=1', {model:cST.model})
     .then(function(data){
       if(!ModuleRace.canRender('cloud',_tok)){ hideLoad(); return; } // 已切页或有更新请求 → 丢弃旧结果
       var h=data.hourly;
+      // past_days=1：数据从【昨天 00:00】开始 —— 让"今天凌晨"也能回看前一日傍晚的
+      // 降雨与整夜云量（辐射雾前兆序列特征）。昨天的行只作回看素材，展示前会被过滤。
       var rows=h.time.map(function(ti,i){
         var r2={time:ti,temp:h.temperature_2m[i],rh:h.relativehumidity_2m[i],cloud:h.cloudcover[i],
           cLow:h.cloudcover_low[i]||0,cMid:h.cloudcover_mid[i]||0,cHigh:h.cloudcover_high[i]||0,
@@ -4683,8 +4759,33 @@ function runCloud(){
           t500:h.temperature_500hPa?h.temperature_500hPa[i]:null,
           rh500:h.relativehumidity_500hPa?h.relativehumidity_500hPa[i]:null,
           fzl:h.freezinglevel_height?h.freezinglevel_height[i]:null};
+        // ── 前夜序列特征（辐射雾前兆，详见 CONFIG.cloud.radFog 注释）──
+        // 逐时数据连续，行 i 的 k 小时前就是 i-k；小时直接从 ISO 串取（观测点本地时，无时区歧义）。
+        // 只对清晨窗口(0-11时)计算；序列越出数据起点(首日早晨无昨天数据)→ null → calcCloud 中性。
+        var hr2=parseInt(ti.slice(11,13),10);
+        r2.prevEveRain=null; r2.nightClearFrac=null;
+        if(hr2<=11){
+          var evS=i-(hr2+8), evE=i-(hr2+1);          // 前一日 16:00 – 23:00
+          if(evS>=0){
+            var acc=0; for(var q=evS;q<=evE;q++){ acc+=(h.precipitation[q]||0); }
+            r2.prevEveRain=Math.round(acc*10)/10;
+          }
+          var ns=i-(hr2+2);                           // 前一日 22:00 起
+          if(ns>=0 && i>ns){
+            // 冷却窗口截止在【凌晨 3 点】而非当前小时：雾一旦形成，云量随之上升，
+            // 若窗口延伸到当前，会用"雾自己"稀释"晴空辐射冷却"的前兆信号（雾越成功
+            // 信号越弱，自相矛盾）。3 点前的晴空才是冷却是否充分的真实证据。
+            var nEnd = (hr2<=3) ? i : i-(hr2-3);
+            var clearN=0, totN=0;
+            for(var q2=ns;q2<=nEnd;q2++){ totN++; if((h.cloudcover[q2]||0)<CONFIG.cloud.radFog.clearCloud) clearN++; }
+            r2.nightClearFrac=totN?clearN/totN:null;
+          }
+        }
         r2.prob=calcCloud(r2,elev);r2.cloudBase=lclH(r2.temp,r2.dew);return r2;
       });
+      // 昨天的行已完成"被回看"的使命，展示/统计前剔除（不影响 PredLog 的未来窗口筛选）
+      var firstDay=h.time[0].split('T')[0];
+      rows=rows.filter(function(r){return r.time.split('T')[0]!==firstDay;});
       hideLoad();renderCloud(rows,data.daily,elev);
       try{ PredLog.recordBest('cloud',cST.lat,cST.lon,rows,function(r){return r.prob;},function(r){return FeatureModel.cloud(r,elev).score;},data.utc_offset_seconds||0); }catch(e){}
       document.getElementById('cEmp').style.display='none';document.getElementById('cBNR').style.display='none';
@@ -4713,6 +4814,10 @@ function renderCloud(rows,daily,elev){
     //   （云底海拔≈地面海拔+LCL，elev>LCL 在物理上无意义）。LCL 低的真实含义是
     //   "近地空气接近饱和、雾/层云易贴地生成"，据此给出正确理由。
     if(avgBase<400)reasons.push('近地空气接近饱和(LCL约'+Math.round(avgBase)+'m)');
+    // 辐射雾前兆（清晨窗口内任一小时命中即提示，strong 优先）
+    var radHit = dawn.reduce(function(a,b){ return b.radFogSetup==='strong'?'strong':(a||b.radFogSetup); }, null);
+    if(radHit==='strong')reasons.push('前夜降雨+夜间辐射冷却+静风(辐射雾强前兆)');
+    else if(radHit==='mid')reasons.push('前夜降雨+夜间辐射冷却(辐射雾前兆)');
     if(avgW>18)warns.push('风速偏大('+avgW.toFixed(0)+'km/h)');
     if(avgRH<68)warns.push('湿度偏低');
     var bestDawnRow = dawn.length ? dawn.reduce(function(a,b){return b.prob>a.prob?b:a;},dawn[0]) : (rs[0]||null);
@@ -4864,11 +4969,36 @@ function runGlow(){
   var lats=[lat,p1.lat,p2.lat,p3.lat,p4.lat].map(function(x){return x.toFixed(4);}).join(',');
   var lons=[lon,p1.lon,p2.lon,p3.lon,p4.lon].map(function(x){return x.toFixed(4);}).join(',');
 
-  cachedFetch('https://api.open-meteo.com/v1/forecast?latitude='+lats+'&longitude='+lons
+  // ── AOD 气溶胶（CAMS）：与天气预报并行请求 ──
+  // 数据与天气模型(GFS/ECMWF/ICON)无关（同一 CAMS 源），缓存键不带 model；
+  // 失败/超时静默回退 null → glowAodGate 中性 1.0，绝不阻塞主流程。
+  // CAMS 全球预报 5 天，第 6-7 天返回 null → 逐时自然回退中性。
+  var aodPromise = withTimeout(
+    cachedFetch('https://air-quality-api.open-meteo.com/v1/air-quality?latitude='+lat.toFixed(4)
+      +'&longitude='+lon.toFixed(4)+'&hourly=aerosol_optical_depth&timezone=auto&forecast_days=7'),
+    8000
+  ).catch(function(){ return null; });
+
+  Promise.all([
+    cachedFetch('https://api.open-meteo.com/v1/forecast?latitude='+lats+'&longitude='+lons
     +'&hourly=temperature_2m,relativehumidity_2m,cloudcover,cloudcover_low,cloudcover_mid,cloudcover_high,precipitation,windspeed_10m,weathercode,dewpoint_2m,visibility,cape'
-    +'&daily=sunrise,sunset&models='+gST.model+'&timezone=auto&forecast_days=7', {model:gST.model})
-    .then(function(rawData){
+    +'&daily=sunrise,sunset&models='+gST.model+'&timezone=auto&forecast_days=7', {model:gST.model}),
+    aodPromise
+  ])
+    .then(function(bundle){
+      var rawData=bundle[0], aodData=bundle[1];
       if(!ModuleRace.canRender('glow',_tok)){ hideLoad(); return; } // 已切页/有新请求 → 丢弃
+      // AOD 逐时索引：time 字符串 → AOD 值（两个 API 同为 timezone=auto 的本地逐时串，直接对齐）
+      var aodMap={};
+      try{
+        if(aodData && aodData.hourly && aodData.hourly.time && aodData.hourly.aerosol_optical_depth){
+          aodData.hourly.time.forEach(function(t,i){
+            var v=aodData.hourly.aerosol_optical_depth[i];
+            if(v!=null && !isNaN(v)) aodMap[t]=v;
+          });
+        }
+      }catch(e){}
+      gST.aodAvailable = Object.keys(aodMap).length>0;
       // Open-Meteo 多点请求返回数组,单点请求返回对象。统一处理。
       var pts = Array.isArray(rawData) ? rawData : [rawData];
       var main = pts[0];
@@ -4899,6 +5029,7 @@ function runGlow(){
           dew:h2.dewpoint_2m?h2.dewpoint_2m[i]:(h2.temperature_2m[i]-4),
           vis:h2.visibility?h2.visibility[i]:null,
           cape:h2.cape?h2.cape[i]:0,
+          aod:(aodMap[ti]!=null?aodMap[ti]:null),   // AOD 550nm；克隆 rSR/rSS 时随 Object.assign 带入
           sol:solarPos(trueUtcDate(ti,utcOff),gST.lat,gST.lon)};
         // ── 扇区低云/高云代理(关键改进)──
         var sectSRLow = sectorClouds(srSect, i, 'cloudcover_low');
@@ -5068,6 +5199,16 @@ function renderGlow(){
       +'<div class="andetail">'
       +detailLine
       +'<br>🔥 火烧云指数 <b style="color:'+c+';">'+best+'/100 '+g.label+'</b> · 💥 爆烧指数 <b style="color:'+bg.color+';">'+bestBurst+'/100 '+bg.label+'</b>'
+      +(function(){
+        // 🌫️ AOD 通透度行：最佳时刻的气溶胶消光解读（有数据才显示）
+        var bc=bestRow?compOf(bestRow):null;
+        if(!bc || bc.aod==null || !bc.aodGate || !bc.aodGate.label) return '';
+        var ag=bc.aodGate;
+        return '<br>🌫️ 大气通透 AOD <b style="color:'+ag.color+';">'+bc.aod.toFixed(2)+'</b> '
+          +'<span style="color:'+ag.color+';">'+ag.label+'</span>'
+          +(ag.mult<1?' <span style="font-size:9px;color:#5a7a9a;">（消光修正 ×'+ag.mult.toFixed(2)+'，霾削弱霞色饱和度）</span>'
+                     :' <span style="font-size:9px;color:#5a7a9a;">（无消光损失）</span>');
+      })()
       +(adviceLines.length?'<br>'+adviceLines.join('<br>'):'')
       +'<br><span style="font-size:9.5px;color:#5a7a9a;">'+glowDesc(srMax,ssMax,rs,mode)+'</span>'
       +(bestRow?scoreBreakdownHTML('glow', bestRow, best, '#f97316'):'')
