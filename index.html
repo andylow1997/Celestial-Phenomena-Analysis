@@ -3227,6 +3227,12 @@ var CONFIG = {
     quality: { elev:0.40, az:0.30, cloud:0.20, visRain:0.10, visMix:0.6, rainMix:0.4 },
     dipCoef:1.76,            // 地平线下沉角公式系数：dip ≈ 1.76×√海拔/60
     sunGateContrastWeight:0.5,// sunGate = altSc×(0.5 + contrastSc×0.5)
+    // ── 光路低云门控（日出/日落方位 50/150km 扇区采样）──
+    // 物理：日出时太阳在地平线下 -2~0°，第一缕光要斜穿 100-300km 低层大气才打到峰顶，
+    // 【光路上】的低云挡的是光束本身——与山峰本地低云（挡视线/挡山体）是不同的物理角色。
+    // 曲线比火烧云的地平线否决宽容：金山只需一束光穿云缝即可成片（且往往更出片），
+    // 火烧云则需要大面积进光染整片高云。≥heavy 压到 floor 不归零（云缝奇迹真实存在）。
+    beamGate: { clear:20, mid:45, heavy:70, floor:0.15 },
     scoreCap:100
   },
   // ── 评分分级阈值（各 grade 函数共用同一组分界线）──
@@ -3412,13 +3418,22 @@ var FeatureModel = {
     var gateSnow;
     if(r.fzl==null || peakElevM==null) gateSnow=0.85;        // 数据缺失：轻微保守，不妄断
     else gateSnow = Math.max(0.15, clamp01(0.15 + ((peakElevM - r.fzl) + 800)/1100*0.85));
+    // 光路低云门控：与 legacy 同一条曲线（CONFIG.alps.beamGate），A/B 同数据基础；无扇区数据中性
+    var gateBeam=1.0;
+    if(r.cLowBeam!=null){
+      var BG2=CONFIG.alps.beamGate, cb2=r.cLowBeam;
+      if(cb2<=BG2.clear) gateBeam=1.0;
+      else if(cb2<=BG2.mid) gateBeam=1.0-(cb2-BG2.clear)/(BG2.mid-BG2.clear)*0.25;
+      else if(cb2<=BG2.heavy) gateBeam=0.75-(cb2-BG2.mid)/(BG2.heavy-BG2.mid)*0.40;
+      else gateBeam=Math.max(BG2.floor, 0.35-(cb2-BG2.heavy)/30*0.20);
+    }
     var parts = {
       alt:{v:fAlt,w:0.28}, contrast:{v:fContrast,w:0.14}, elev:{v:fElev,w:0.24},
       az:{v:fAz,w:0.18}, clear:{v:fClear,w:0.16}
     };
     var rainAdj = (r.precip!=null && r.precip>0.3)?0.2:1.0;
-    return { score: Math.round(clamp01(weightedGeoMean(parts)*gateSnow*rainAdj)*100),
-             features:{alt:fAlt,contrast:fContrast,elev:fElev,az:fAz,clear:fClear,snow:gateSnow} };
+    return { score: Math.round(clamp01(weightedGeoMean(parts)*gateSnow*gateBeam*rainAdj)*100),
+             features:{alt:fAlt,contrast:fContrast,elev:fElev,az:fAz,clear:fClear,snow:gateSnow,beam:gateBeam} };
   }
 };
 
@@ -3613,6 +3628,9 @@ function calcCloud(r, elev){
   var cw = CONFIG.cloud.weights;
   var raw = inv*cw.inv + rhS*cw.rh + clS*cw.cloud + wS*cw.wind + dS*cw.dew + noRain*cw.noRain;
   var base = raw*eF*tF*100;
+  // ── 门控明细（🔬评分解释面板"诚实化"数据源，与评分同一次计算）──
+  var _g=[{label:'海拔系数', mult:eF, note:'观测点约'+Math.round(elev)+'m'},
+          {label:'时段系数', mult:tF, note:h2+'点'+(tF>=1?'（云海黄金时段）':tF>=0.85?'（次优时段）':'')}];
 
   // 9. 高质量云海判定加成/惩罚——仅靠"乘积式加权"无法体现"逆温+低层湿+高层干必须同时成立"这种
   // "非此即彼"的物理门槛，所以在加权结果之上再叠加一个判定系数：
@@ -3622,17 +3640,19 @@ function calcCloud(r, elev){
   //   云层大概率会被对流打散，很难是机位上方那种稳定云海
   var cq = CONFIG.cloud.quality;
   var qualityMult = invAnalysis.isHighQuality ? cq.highQualityMult : (invAnalysis.isInversion===false ? cq.noInversionMult : 1.0);
+  _g.push({label:'逆温判定', mult:(invAnalysis.isHighQuality?cq.highQualityMult:(invAnalysis.isInversion===false?cq.noInversionMult:1.0)),
+           note:invAnalysis.isHighQuality?'逆温+分层俱佳(加成)':(invAnalysis.isInversion===false?'明确无逆温,无盖子':'逆温状态中性')});
   // ── 修复：整层湿透的"假云海"惩罚 ──
   // 有逆温、低层也湿，但高层 700hPa 同样湿（highDry===false）→ 这是"满天阴云/整层雾"，
   // 不是机位上方那种"云海+通透蓝天"的分层画面。之前这种场景因为有逆温仍拿 1.0 系数 → 误报高分。
   // 物理判据：云海出片的灵魂是"上下分层鲜明"，高层不干就没有那层蓝天反差。
-  if(invAnalysis.highDry===false) qualityMult *= cq.notHighDryMult;
+  if(invAnalysis.highDry===false){ qualityMult *= cq.notHighDryMult; _g.push({label:'整层湿透惩罚', mult:cq.notHighDryMult, note:'700hPa 高层不干,缺蓝天反差'}); }
   // 上下湿度差太小（<10%）也说明分层不鲜明，额外轻罚
-  if(invAnalysis.humidityGap!=null && invAnalysis.humidityGap<cq.humidityGapThresh) qualityMult *= cq.smallGapMult;
+  if(invAnalysis.humidityGap!=null && invAnalysis.humidityGap<cq.humidityGapThresh){ qualityMult *= cq.smallGapMult; _g.push({label:'分层不鲜明', mult:cq.smallGapMult, note:'上下湿度差仅'+Math.round(invAnalysis.humidityGap)+'%'}); }
   // ── 湿度硬门控：地面相对湿度 <65% 时空气太干，几乎不可能成雾/云海 ──
   // 之前低湿场景仍能靠时段系数+海拔基底拿到 ~22 分，虽不算高但仍是噪音。这里乘法强压。
-  if(r.rh<cq.rhHardLow) qualityMult *= cq.rhHardLowMult;
-  else if(r.rh<cq.rhSoftLow) qualityMult *= cq.rhSoftLowMult;
+  if(r.rh<cq.rhHardLow){ qualityMult *= cq.rhHardLowMult; _g.push({label:'湿度硬门控', mult:cq.rhHardLowMult, note:'地面湿度'+Math.round(r.rh)+'%<'+cq.rhHardLow+'%,太干'}); }
+  else if(r.rh<cq.rhSoftLow){ qualityMult *= cq.rhSoftLowMult; _g.push({label:'湿度偏干压制', mult:cq.rhSoftLowMult, note:'地面湿度'+Math.round(r.rh)+'%'}); }
   // ── 高空风(850hPa)惩罚 ──
   // 物理：即使地表静风，850hPa(约1500m，恰在云海顶面附近)若强风，会把刚堆起的云海层
   //      横向撕散/翻滚，无法形成平整云海。地表风速反映不了这个高度的实际情况。
@@ -3640,9 +3660,12 @@ function calcCloud(r, elev){
   var w850kmh = (r.w850!=null) ? r.w850 : null;
   if(w850kmh!=null){
     var cw850 = CONFIG.cloud.w850;
-    if(w850kmh > cw850.strong) qualityMult *= cw850.strongMult;            // >15m/s：强削40%
-    else if(w850kmh > cw850.mid) qualityMult *= cw850.strongMult + (cw850.strong-w850kmh)/(cw850.strong-cw850.mid)*0.30; // 强/中之间：0.6→0.9 过渡（分母派生自CONFIG，改阈值曲线不断裂）
-    else if(w850kmh > cw850.light) qualityMult *= 0.90 + (cw850.mid-w850kmh)/(cw850.mid-cw850.light)*0.10; // 中/轻之间：0.9→1.0 轻微
+    var _wm=1.0;
+    if(w850kmh > cw850.strong) _wm = cw850.strongMult;            // >15m/s：强削40%
+    else if(w850kmh > cw850.mid) _wm = cw850.strongMult + (cw850.strong-w850kmh)/(cw850.strong-cw850.mid)*0.30; // 强/中之间：0.6→0.9 过渡（分母派生自CONFIG，改阈值曲线不断裂）
+    else if(w850kmh > cw850.light) _wm = 0.90 + (cw850.mid-w850kmh)/(cw850.mid-cw850.light)*0.10; // 中/轻之间：0.9→1.0 轻微
+    qualityMult *= _wm;
+    if(_wm<0.995) _g.push({label:'高空风撕散', mult:_wm, note:'850hPa 风速 '+Math.round(w850kmh)+'km/h'});
   }
   // ── 10. 辐射雾前兆序列加成（单侧，只加不减；详见 CONFIG.cloud.radFog 注释）──
   // "前夜适量降雨(湿源) + 夜间大部晴空(辐射冷却) + 凌晨静风(不搅散)"三连是辐射雾
@@ -3656,10 +3679,12 @@ function calcCloud(r, elev){
     var calmOK  = r.wind!=null && r.wind<RF.calmWind;
     if(rainOK && clearOK){ radMult = calmOK?RF.strongMult:RF.midMult; r.radFogSetup = calmOK?'strong':'mid'; }
     else if(rainOK || (clearOK && dewDiff<3)){ radMult = RF.weakMult; }
+    if(radMult>1) _g.push({label:'辐射雾前兆加成', mult:radMult, note:'前夜雨'+r.prevEveRain+'mm+夜晴'+Math.round(r.nightClearFrac*100)+'%'+(calmOK?'+静风':'')});
   }
   qualityMult *= radMult;
   var score = Math.round(Math.min(CONFIG.cloud.scoreCap, Math.max(0, base*qualityMult)));
   r.inversion = invAnalysis; // 挂载到行对象上，供页面展示"逆温/温湿差"判定细节
+  r._gates = _g;             // 门控明细（诚实面板数据源）
   return score;
 }
 function lclH(temp,dew){return Math.max(0,Math.round((temp-dew)*125));}
@@ -3911,13 +3936,18 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
   else canvasGate = 1.0;                                  // ≥full：画布充足，不压制
   finalScore = finalScore * canvasGate;
 
+  // ── 门控明细（🔬评分解释面板"诚实化"数据源）──
+  // 每个真实作用于分数的乘法门控/压缩都记录一行，面板直接渲染，与评分永不失真。
+  var gates=[{label:'画布门控', mult:canvasGate, note:'有效画布(高云+0.6×中云)='+Math.round(canvas)+'%'}];
+
   // ── AOD 气溶胶消光门控（详见 glowAodGate 注释）──
   // 与画布门控是两个独立的物理机制：画布=有没有云可染，AOD=光能不能穿透大气去染。
   // 串联相乘；r.aod 为空（首页/日历/共识路径或 API 失败）时 mult=1.0 完全中性。
   var aodG = glowAodGate(r.aod);
   finalScore = finalScore * aodG.mult;
+  if(r.aod!=null) gates.push({label:'大气消光(AOD)', mult:aodG.mult, note:'AOD '+r.aod.toFixed(2)+' '+(aodG.label||'')});
 
-  if(r.precip>0.5) finalScore=Math.min(finalScore,GL.precipHardCap); // 当前正在显著降雨：物理硬约束
+  if(r.precip>0.5){ finalScore=Math.min(finalScore,GL.precipHardCap); gates.push({label:'正在降雨硬封顶', mult:0, note:'当前降雨 '+r.precip.toFixed(1)+'mm/h，封顶'+GL.precipHardCap+'分'}); } // 物理硬约束
   finalScore = Math.round(Math.max(0, finalScore));
 
   // ══ 爆烧指数（Burst Index）：乘积式评分，强调"全部条件同时顶级"而非加权达标 ══
@@ -3941,6 +3971,7 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
   var finalVetoMult = Math.sqrt(horizonVeto.mult);
   finalScore = Math.round(finalScore * finalVetoMult);
   burstIndex = Math.round(burstIndex * horizonVeto.mult);
+  gates.push({label:'地平线进光否决', mult:finalVetoMult, note:'低云 '+Math.round(cl)+'%（爆烧指数按更狠的×'+horizonVeto.mult.toFixed(2)+'）'});
 
   // ── 热带高分压缩（2026-07 反馈数据校准）──
   // 实测反馈：吉隆坡（3°N）6/27、6/28 连续两天双模型给出 70-82 分全部扑空；热带样本中
@@ -3954,6 +3985,7 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
   // 无法区分），但能把热带高分从"过度承诺"压回"值得关注"区间，降低白跑一趟的成本。
   if(tropical>0.15){
     var tropComp = 1 - tropical*0.45;   // tropical=1（赤道）→ 60 分以上的部分只保留 55%
+    var _preTrop=finalScore;
     if(finalScore>60) finalScore = Math.round(60 + (finalScore-60)*tropComp);
     if(burstIndex>60) burstIndex = Math.round(60 + (burstIndex-60)*tropComp);
     var convSig = (cape>=1800?0.15:0) + ((r.rh!=null && r.rh>=90 && cm>=40)?0.10:0);
@@ -3962,6 +3994,7 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
       finalScore = Math.round(finalScore*convMult);
       burstIndex = Math.round(burstIndex*convMult);
     }
+    if(finalScore<_preTrop) gates.push({label:'热带高分压缩', mult:(_preTrop>0?finalScore/_preTrop:1), note:'格点模型对热带傍晚局地对流预报力弱，60分以上单侧压缩'+(convSig>0?'+对流前兆惩罚':'')});
   }
 
   return {
@@ -3970,7 +4003,8 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
     atmosphere: Math.round(atmosphereScore), storm: Math.round(stormScore),
     elev: elev, az: r.sol?r.sol.az:null, tropical: tropical, inWin: true,
     horizonVeto: horizonVeto,
-    aod: (r.aod!=null?r.aod:null), aodGate: aodG   // 供报告展示"通透度打折"因果
+    aod: (r.aod!=null?r.aod:null), aodGate: aodG,   // 供报告展示"通透度打折"因果
+    gates: gates                                     // 门控明细（诚实面板）
   };
 }
 function calcGlow(r, minFromSun, isSunrise, prevRainBonus, lat){
@@ -3978,32 +4012,29 @@ function calcGlow(r, minFromSun, isSunrise, prevRainBonus, lat){
 }
 
 // ══════════════════════════════════════════════════════════════════════
-// 🔬 评分透明度：把一条样本拆成「高云/中云/低云/湿度/能见度」各自贡献 + 最终得分。
-// 目的：让用户看懂"为什么是这个分"。这里给出的是定性贡献（正/负 + 强度条），
-// 物理口径与各 calc* 一致：
-//   · 火烧云：高云=主画布(正)、中云=次画布(正)、低云=遮挡/地平线否决(负)、湿度适中最佳、能见度越高越好
-//   · 云海：低云/近地饱和(正)、高云=破坏上层通透(负)、湿度越高越好、能见度低反而常伴雾(中性偏正)
-//   · 星空：任何云都是负贡献(高>中>低权重)、湿度越低越好、能见度越高越好
-//   · 日照金山：高/中云少更好(适量高云可增色)、低云挡山体(负)、能见度越高越好
-// 返回 {rows:[{label,sign,pct,note}], finalLabel} ；pct 为 0–100 的强度（用于条形宽度）。
-function scoreBreakdown(module, r, finalScore){
-  // 兼容旧调用：内部改走 scoreExplain，再映射回旧结构（pct 用 0..100 的相对强度）。
-  var ex=scoreExplain(module, r, finalScore);
-  var maxPts=Math.max.apply(null, ex.factors.map(function(f){return Math.abs(f.points);}).concat([1]));
-  return {
-    rows: ex.factors.map(function(f){
-      return {label:f.label, sign:f.points>=0?'pos':'neg', pct:Math.round(Math.abs(f.points)/maxPts*100), note:f.note};
-    }),
-    finalScore: ex.total
-  };
+// ☀️ sunEventAzimuths —— 当季日出/日落方位估算（火烧云/日照金山扇区采样共用）
+// ──────────────────────────────────────────────────────────────────────
+// 儒略日 → 太阳赤纬(简化式,±0.5°) → 经典日出方位公式 cos(A)=−sin(dec)/cos(lat)。
+// A 以正北为 0 从北向东量起；日落方位 = 360−A。南北半球由 cosA 符号自然处理。
+// 用途：确定"光路方向"——沿该方位 50/150km 采样低云，判断日出/日落光束能否穿进来。
+// ══════════════════════════════════════════════════════════════════════
+function sunEventAzimuths(lat){
+  var nDays = (new Date() - new Date(new Date().getFullYear(),0,0))/86400000;
+  var dec = 23.44 * Math.sin((360/365)*(nDays-81)*Math.PI/180);
+  var cosA = -Math.sin(dec*Math.PI/180) / Math.cos(lat*Math.PI/180);
+  cosA = Math.max(-1, Math.min(1, cosA));
+  var A = Math.acos(cosA)*180/Math.PI;
+  return {sr:A, ss:360-A};
 }
 
 // ══════════════════════════════════════════════════════════════════════
-// 🔬 评分解释（point allocation）—— 把最终得分按加权因子拆成"各得几分"，使之相加≈总分。
-// 同时输出"推荐原因 / 风险因素"。各题材的因子权重与该题材 calc* 的物理侧重一致。
-// 因子：高云条件 / 中云条件 / 低云条件 / 空气透明度 / 湿度 / 风速。
-// 实现：先给每个因子算一个 0..1 的"达成度" q，乘以该因子的"满分配额" alloc（各题材不同），
-//       得到该因子贡献分；最后把各因子之和整体缩放到 finalScore，保证"相加=总分"。
+// 🔬 评分解释 —— 两段式诚实分解：
+//   ① 加权因子：每个因子给 0..1 的"达成度" q（定性，物理口径与各 calc* 一致）。
+//      【刻意不再】把因子缩放成"相加=总分"的伪加法 —— 真实模型是 加权×门控×否决 的
+//      乘法链，把乘法伪装成加法会在门控杀分时显示"各因子都低"而不是真相
+//      "某道门控一刀砍掉"，用户会学到错误的因果。
+//   ② 门控/否决：从评分函数同一次计算挂载的真实乘子（comp.gates / r._gates）逐行展示。
+// 同时输出"推荐原因 / 风险因素"。
 // ══════════════════════════════════════════════════════════════════════
 function scoreExplain(module, r, finalScore){
   var ch=r.cHigh||0, cm=r.cMid||0, cl=r.cLow||0;
@@ -4055,16 +4086,10 @@ function scoreExplain(module, r, finalScore){
     add('风速', 8, wind==null?0.6:wind<25?1:Math.max(0.4,1-(wind-25)/30), wind==null?'风速未知':'风速 '+Math.round(wind)+'km/h', null, null);
   }
 
-  // 原始贡献分 = q × alloc
-  var rawPts=F.map(function(f){return f.q*f.alloc;});
-  var rawSum=rawPts.reduce(function(a,b){return a+b;},0) || 1;
-  // 缩放到 finalScore，保证各因子相加 = 总分
-  var factors=F.map(function(f,i){
-    return {label:f.label, points:Math.round(rawPts[i]/rawSum*finalScore), q:f.q, note:f.note, reason:f.reason, risk:f.risk};
+  // ① 加权因子：直接返回达成度 q（0..1），不再缩放成伪加法分数
+  var factors=F.map(function(f){
+    return {label:f.label, q:f.q, note:f.note, reason:f.reason, risk:f.risk};
   });
-  // 修正四舍五入误差，确保总和=finalScore
-  var sum=factors.reduce(function(a,b){return a+b.points;},0);
-  if(factors.length){ factors[0].points += (finalScore-sum); }
 
   // 推荐原因 / 风险因素（取达成度最高的有利项 + 达成度最低或显式 risk 的不利项）
   var reasons=[], risks=[];
@@ -4076,23 +4101,42 @@ function scoreExplain(module, r, finalScore){
   return {factors:factors, total:finalScore, reasons:reasons, risks:risks};
 }
 
-// 把 scoreExplain 渲染成可折叠面板（点击展开各因子得分 + 推荐原因 + 风险因素）。
-function scoreBreakdownHTML(module, r, finalScore, accentColor){
+// 把 scoreExplain 渲染成可折叠面板：加权因子（达成度）+ 门控/否决（真实乘子）+ 推荐/风险。
+// extras.gates 优先（glow 从 comp.gates 传入）；否则读 r._gates（cloud/alps 在 calc* 里挂载）。
+function scoreBreakdownHTML(module, r, finalScore, accentColor, extras){
   var ex=scoreExplain(module, r, finalScore);
   var col=accentColor||'#4ecdc4';
   var L=(typeof LANG!=='undefined'&&LANG==='en');
   var h='<details style="margin-top:7px;border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:6px 9px;background:rgba(255,255,255,0.02);">'
     +'<summary style="cursor:pointer;font-size:10.5px;color:'+col+';list-style:none;">🔬 '+(L?'Score breakdown (tap to expand)':'评分解释（点击展开）')+'</summary>'
     +'<div style="margin-top:7px;display:flex;flex-direction:column;gap:4px;">';
+  // ── ① 加权因子：达成度条（0-100%），不再伪装成"相加=总分" ──
+  h+='<div style="font-size:9px;color:#5a7a9a;">⚖️ 加权因子 · 达成度（各因子按权重合成基础分）</div>';
   ex.factors.forEach(function(f){
-    var pc = f.points>=0 ? '#22c55e' : '#ef4444';
+    var pct=Math.round(f.q*100);
+    var pc = pct>=70 ? '#22c55e' : pct>=40 ? '#f5c842' : '#ef4444';
     h+='<div style="display:flex;align-items:center;gap:8px;font-size:10px;">'
       +'<span style="width:72px;flex-shrink:0;color:#e8f4ff;">'+f.label+'</span>'
-      +'<span style="flex:1;height:7px;background:rgba(255,255,255,0.06);border-radius:4px;overflow:hidden;min-width:40px;"><span style="display:block;height:100%;width:'+Math.min(100,Math.abs(f.points)/Math.max(1,ex.total)*100)+'%;background:'+pc+';"></span></span>'
-      +'<span style="width:42px;flex-shrink:0;text-align:right;font-family:monospace;color:'+pc+';font-weight:600;">'+f.points+(L?'':'分')+'</span>'
+      +'<span style="flex:1;height:7px;background:rgba(255,255,255,0.06);border-radius:4px;overflow:hidden;min-width:40px;"><span style="display:block;height:100%;width:'+pct+'%;background:'+pc+';"></span></span>'
+      +'<span style="width:42px;flex-shrink:0;text-align:right;font-family:monospace;color:'+pc+';font-weight:600;">'+pct+'%</span>'
       +'<span style="width:78px;flex-shrink:0;font-size:8.5px;color:#5a7a9a;text-align:right;">'+(f.note||'')+'</span>'
     +'</div>';
   });
+  // ── ② 门控/否决：真实作用于分数的乘子，逐行如实展示 ──
+  var gates = (extras&&extras.gates) ? extras.gates : (r._gates||null);
+  if(gates && gates.length){
+    h+='<div style="font-size:9px;color:#5a7a9a;margin-top:4px;">✂️ 门控/否决 · 乘法链（这些才是把分数拉低/抬高的直接原因）</div>';
+    gates.forEach(function(g){
+      if(g.mult==null || !isFinite(g.mult)) return;
+      var gc = g.mult>1.02 ? '#4ecdc4' : g.mult>=0.95 ? '#3a5a7a' : g.mult>=0.7 ? '#f5c842' : '#ef4444';
+      var mTxt = g.mult===0 ? '封顶' : '×'+g.mult.toFixed(2);
+      h+='<div style="display:flex;align-items:center;gap:8px;font-size:10px;">'
+        +'<span style="width:48px;flex-shrink:0;text-align:left;font-family:monospace;color:'+gc+';font-weight:700;">'+mTxt+'</span>'
+        +'<span style="width:96px;flex-shrink:0;color:#e8f4ff;">'+g.label+'</span>'
+        +'<span style="flex:1;font-size:8.5px;color:#5a7a9a;">'+(g.note||'')+'</span>'
+      +'</div>';
+    });
+  }
   h+='<div style="margin-top:5px;padding-top:5px;border-top:1px solid rgba(255,255,255,0.08);font-size:11px;color:#e8f4ff;font-weight:600;display:flex;justify-content:space-between;">'
      +'<span>'+(L?'Total':'总分')+'</span><span style="color:'+col+';font-family:monospace;font-size:14px;">'+ex.total+'</span></div>';
   // 推荐原因 / 风险因素
@@ -4285,7 +4329,10 @@ function calcAlps(r, peakElevM, viewerElevM, peakBearingDeg){
   // 低/中云会遮挡山峰本体，但「山下有云、山顶仍被照亮」是日照金山的常见情形，
   // 因此不再用 cLow>25/cMid>30 一票否决（那会把现场明明能拍到的情况误判为 0）。
   // 改为：只有「低云+中云几乎全遮蔽天空」时才否决，其余按云量陡降扣分但保留非零分。
-  if(cLow >= 85 && cMid >= 60) return 0; // 真·阴天（下层几乎封顶）才判 0
+  if(cLow >= 85 && cMid >= 60){ // 真·阴天（下层几乎封顶）才判 0
+    r._gates=[{label:'下层全遮蔽否决', mult:0, note:'低云'+Math.round(cLow)+'%+中云'+Math.round(cMid)+'%，山体不可见'}];
+    return 0;
+  }
   var cloudSc;
   if(cHigh <= 15) cloudSc = 1.0;
   else if(cHigh <= 40) cloudSc = 1.0 - (cHigh-15)/25*0.15;  // 高云 15-40%:轻微扣分(但其实有染色加成)
@@ -4338,7 +4385,24 @@ function calcAlps(r, peakElevM, viewerElevM, peakBearingDeg){
   if(r.fzl!=null && peakElevM!=null){
     gateSnow = Math.max(0.15, Math.min(1, 0.15 + ((peakElevM - r.fzl) + 800)/1100*0.85));
   }
-  var raw = qualityRaw * sunGate * gateSnow;
+  // ── 光路低云门控（扇区采样，详见 CONFIG.alps.beamGate 注释）──
+  // r.cLowBeam = 日出/日落方位 50/150km 扇区加权低云（runAlps 挂载）；无扇区数据时中性。
+  var beamGate = 1.0;
+  if(r.cLowBeam!=null){
+    var BG=CONFIG.alps.beamGate, cb=r.cLowBeam;
+    if(cb<=BG.clear) beamGate=1.0;
+    else if(cb<=BG.mid) beamGate=1.0-(cb-BG.clear)/(BG.mid-BG.clear)*0.25;   // 1.0→0.75
+    else if(cb<=BG.heavy) beamGate=0.75-(cb-BG.mid)/(BG.heavy-BG.mid)*0.40;  // 0.75→0.35
+    else beamGate=Math.max(BG.floor, 0.35-(cb-BG.heavy)/30*0.20);            // →0.15 底
+  }
+  var raw = qualityRaw * sunGate * gateSnow * beamGate;
+  // ── 门控明细（🔬评分解释面板"诚实化"数据源）──
+  // 与本次评分同一次计算直接挂载，面板读取的乘子就是真实作用于分数的乘子，永不失真。
+  r._gates = [
+    {label:'太阳几何门控', mult:sunGate, note:(isFinite(effectiveAlt)?'有效仰角'+effectiveAlt.toFixed(1)+'°(含山顶下沉角+'+dipBonus.toFixed(1)+'°)':'太阳仰角数据缺失')},
+    {label:'雪线门控', mult:gateSnow, note:(r.fzl!=null?('0°C层 '+Math.round(r.fzl)+'m vs 峰顶 '+Math.round(peakElevM||0)+'m'):'冰点层数据缺失,不判罚')},
+    {label:'光路低云门控', mult:beamGate, note:(r.cLowBeam!=null?('日出/落方向50-150km低云 '+Math.round(r.cLowBeam)+'%'):'无扇区数据,中性')}
+  ];
   return Math.round(Math.min(CONFIG.alps.scoreCap, Math.max(0, raw*100)));
 }
 
@@ -4953,16 +5017,9 @@ function runGlow(){
   // 偏近,常采到"头顶附近"的云而非真正的地平线遮挡层。
   // ══════════════════════════════════════════════════════════════════
   var lat=gST.lat, lon=gST.lon;
-  // 估算当前儒略日 → 太阳赤纬(简化公式,精度 ±0.5°,够用)
-  var nDays = (new Date() - new Date(new Date().getFullYear(),0,0))/86400000;
-  var dec = 23.44 * Math.sin((360/365)*(nDays-81)*Math.PI/180); // 度
-  var cosA = -Math.sin(dec*Math.PI/180) / Math.cos(lat*Math.PI/180);
-  cosA = Math.max(-1, Math.min(1, cosA));
-  var A = Math.acos(cosA)*180/Math.PI; // A 是"以正北为0,日出方位从北向东量起的角度"
-  // 日出方位 = A(0~180°,北半球夏季偏小,冬季偏大);日落方位 = 360 - A
-  // 南半球符号互换,但 acos 已经处理了 cosA 的正负,所以公式通用
-  var azSR = A;        // 日出方向
-  var azSS = 360 - A;  // 日落方向
+  // 日出/日落方位：共享工具 sunEventAzimuths（与日照金山扇区采样同一实现）
+  var _az=sunEventAzimuths(lat);
+  var azSR=_az.sr, azSS=_az.ss;
   // 4 个扇区采样点（近 50km / 远 150km）
   var p1=destPoint(lat,lon,azSR,50), p2=destPoint(lat,lon,azSR,150);
   var p3=destPoint(lat,lon,azSS,50), p4=destPoint(lat,lon,azSS,150);
@@ -5211,7 +5268,7 @@ function renderGlow(){
       })()
       +(adviceLines.length?'<br>'+adviceLines.join('<br>'):'')
       +'<br><span style="font-size:9.5px;color:#5a7a9a;">'+glowDesc(srMax,ssMax,rs,mode)+'</span>'
-      +(bestRow?scoreBreakdownHTML('glow', bestRow, best, '#f97316'):'')
+      +(bestRow?scoreBreakdownHTML('glow', bestRow, best, '#f97316', {gates:(compOf(bestRow)||{}).gates}):'')
       +(function(){
         // 🎯 极佳火烧云(≥81 爆烧潜力)的浓郁色彩光线校验 → 长焦提示
         if(best>=81 && bestRow){
@@ -5406,15 +5463,43 @@ function runAlps(){
   var pkHigh=parseFloat(document.getElementById('aPkHigh').value)||aST.peakElev||5000;
   var baseElev=parseFloat(document.getElementById('aPkLow').value)||aST.baseElev||2000;
   var _tok=ModuleRace.begin('alps');   // 竞态守卫
-  showLoad('获取日照金山气象数据…');
-  // 极简版：只采样山峰本身那一格的天气（用户点的就是山峰位置，无需 A→B 偏移）
-  cachedFetch('https://api.open-meteo.com/v1/forecast?latitude='+aST.lat.toFixed(4)+'&longitude='+aST.lon.toFixed(4)
+  showLoad('获取日照金山气象数据 + 光路扇区采样…');
+  // ── 光路扇区采样（复用火烧云的成熟方案）──
+  // 日出时太阳在地平线下，第一缕光斜穿 100-300km 低层大气才打到峰顶：真正挡光的是
+  // 【山峰与太阳之间光路上】的低云，不是山峰头顶那一格。沿日出/日落方位各采 50/150km
+  // 两点（远点权重高——更接近光线掠过的近地空域），只取 cloudcover_low（轻请求）。
+  // 扇区请求失败/超时 → null → calcAlps 光路门控中性，主流程不受影响。
+  var _azA=sunEventAzimuths(aST.lat);
+  var q1=destPoint(aST.lat,aST.lon,_azA.sr,50), q2=destPoint(aST.lat,aST.lon,_azA.sr,150);
+  var q3=destPoint(aST.lat,aST.lon,_azA.ss,50), q4=destPoint(aST.lat,aST.lon,_azA.ss,150);
+  var sectLats=[q1.lat,q2.lat,q3.lat,q4.lat].map(function(x){return x.toFixed(4);}).join(',');
+  var sectLons=[q1.lon,q2.lon,q3.lon,q4.lon].map(function(x){return x.toFixed(4);}).join(',');
+  var sectPromise = withTimeout(
+    cachedFetch('https://api.open-meteo.com/v1/forecast?latitude='+sectLats+'&longitude='+sectLons
+      +'&hourly=cloudcover_low&models='+aST.model+'&timezone=auto&forecast_days=7', {model:aST.model}),
+    8000
+  ).catch(function(){ return null; });
+
+  Promise.all([
+    cachedFetch('https://api.open-meteo.com/v1/forecast?latitude='+aST.lat.toFixed(4)+'&longitude='+aST.lon.toFixed(4)
     +'&hourly=temperature_2m,cloudcover,cloudcover_high,cloudcover_mid,cloudcover_low,precipitation,windspeed_10m,weathercode,relativehumidity_2m,visibility,freezinglevel_height'
-    +'&daily=sunrise,sunset&models='+aST.model+'&timezone=auto&forecast_days=7', {model:aST.model})
-    .then(function(data){
+    +'&daily=sunrise,sunset&models='+aST.model+'&timezone=auto&forecast_days=7', {model:aST.model}),
+    sectPromise
+  ])
+    .then(function(bundle){
+      var data=bundle[0], sectData=bundle[1];
       if(!ModuleRace.canRender('alps',_tok)){ hideLoad(); return; } // 已切页/有新请求 → 丢弃
       var h=data.hourly,utcOff=data.utc_offset_seconds||0;
       aST.utcOff=utcOff;
+      // 扇区点：多坐标请求返回数组 [SR50,SR150,SS50,SS150]
+      var sectPts = Array.isArray(sectData) ? sectData : (sectData?[sectData]:[]);
+      var srSect=[sectPts[0],sectPts[1]].filter(Boolean), ssSect=[sectPts[2],sectPts[3]].filter(Boolean);
+      function beamLow(sect,i){ // 与火烧云同款加权：近点0.45 + 远点0.55
+        if(!sect.length) return null;
+        var vs=sect.map(function(p){return p.hourly&&p.hourly.cloudcover_low?p.hourly.cloudcover_low[i]:null;}).filter(function(v){return v!=null;});
+        if(!vs.length) return null;
+        return vs.length===1?vs[0]:vs[0]*0.45+vs[1]*0.55;
+      }
       var rows=h.time.map(function(ti,i){
         var dt=new Date(ti),sol=solarPos(trueUtcDate(ti,utcOff),aST.lat,aST.lon);
         var r={time:ti,temp:h.temperature_2m[i],cloud:h.cloudcover[i],
@@ -5422,6 +5507,9 @@ function runAlps(){
           precip:h.precipitation[i],wind:h.windspeed_10m[i],wc:h.weathercode[i],
           rh:h.relativehumidity_2m[i],vis:h.visibility?h.visibility[i]:null,
           fzl:h.freezinglevel_height?h.freezinglevel_height[i]:null,sol:sol};
+        // 光路低云：清晨窗口用日出扇区，傍晚用日落扇区（ISO 串小时=观测点本地时）
+        var hrA=parseInt(ti.slice(11,13),10);
+        r.cLowBeam = (hrA<12) ? beamLow(srSect,i) : beamLow(ssSect,i);
         // 🟠修复：极简版原传 sol.az 自身当"峰体朝向"→ 方位项恒满分（死权重虚高）。
         // 现传 null → calcAlps 内部把 az 权重按比例重分给云量/仰角/海拔差等真实可测因子。
         r.scHigh=calcAlps(r,pkHigh,baseElev, null);
