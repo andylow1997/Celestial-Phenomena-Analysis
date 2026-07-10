@@ -1123,7 +1123,7 @@ function saveFeedback(module, lat, lon, date, predictedScore, actual, model, met
     if(grade) rec.grade=grade; // 细分档位：burst(大烧/大云海/通透) | ok(一般) | cloudblock(星空被云挡) | miss
     // 附带当时的气象明细（用于事后诊断"为什么高分却扑空"）
     if(meta && typeof meta==='object'){
-      ['cLow','cMid','cHigh','cloud','vis','rh','wind','precip','dew'].forEach(function(k){
+      ['cLow','cMid','cHigh','cloud','vis','rh','wind','precip','dew','aod','hiTrans'].forEach(function(k){
         if(meta[k]!=null) rec[k]=meta[k];
       });
     }
@@ -1164,6 +1164,28 @@ function fbGradeText(module, grade){
   for(var i=0;i<opts.length;i++){ if(opts[i].g===grade) return opts[i].t; }
   return null;
 }
+// ── 分段历史命中率（PredLog 校准闭环的展示层）──
+// 从本机反馈历史统计"与当前预测同分段"的实拍命中率，贴在评分旁：
+// 零风险（不改分数）、诚实（直接呈现校准数据）、且让用户直观看到反馈的价值。
+// 分段与 scoreToTier 无关，固定 20 分宽桶；该模块该分段已回答样本 <3 条时不显示（避免小样本误导）。
+function feedbackHitRateHTML(module, score){
+  try{
+    var arr=lsParse('feedback_v1','[]')||[];
+    var lo=Math.floor(Math.max(0,Math.min(99,score))/20)*20, hi=lo+19;
+    var n=0, good=0;
+    for(var i=0;i<arr.length;i++){
+      var r=arr[i];
+      if(!r || r.module!==module || r.pending || r.dismissed) continue;
+      if(r.actual!=='good' && r.actual!=='bad' && r.actual!=='ok') continue;
+      if(r.predicted==null || r.predicted<lo || r.predicted>hi) continue;
+      n++; if(r.actual==='good' || r.actual==='ok') good++;
+    }
+    if(n<3) return '';
+    var pct=Math.round(good/n*100);
+    var c=pct>=70?'#22c55e':pct>=40?'#f5c842':'#ef4444';
+    return '<div style="margin-top:5px;font-size:9.5px;color:#5a7a9a;">📈 你的历史反馈：'+lo+'-'+hi+'分段实拍成功 <span style="color:'+c+';font-weight:600;">'+good+'/'+n+'（'+pct+'%）</span></div>';
+  }catch(e){ return ''; }
+}
 function feedbackButtonHTML(module, lat, lon, date, score, meta){
   var key=[module,lat.toFixed(3),lon.toFixed(3),date].join('|');
   // 🔴防重复：反馈按过后原来只在当次会话隐藏，重新分析/刷新后按钮又出现，
@@ -1194,7 +1216,9 @@ function feedbackButtonHTML(module, lat, lon, date, score, meta){
     vis: m.vis!=null?Math.round(m.vis/1000):null, // m → km
     rh: m.rh!=null?Math.round(m.rh):null,
     wind: m.wind!=null?Math.round(m.wind):null,
-    precip: m.precip!=null?m.precip:null
+    precip: m.precip!=null?m.precip:null,
+    aod: m.aod!=null?Math.round(m.aod*100)/100:null,       // AOD 550nm（校准消光曲线用）
+    hiTrans: m.hiTrans!=null?Math.round(m.hiTrans*100)/100:null // 直射透光率（校准厚薄判别用）
   };
   var argsObj={m:module,lat:lat,lon:lon,d:date,s:score,meta:metaPack};
   var argsStr=JSON.stringify(argsObj).replace(/'/g,'&#39;');
@@ -1211,7 +1235,8 @@ function feedbackButtonHTML(module, lat, lon, date, score, meta){
     +'<span style="font-size:9.5px;color:#5a7a9a;">'+prompt+'</span>'
     +btns
     +'<span class="fb-thanks" data-key="'+key+'" style="display:none;font-size:9.5px;color:#4ecdc4;">✓ 已记录</span>'
-    +'</div>';
+    +'</div>'
+    +feedbackHitRateHTML(module, score);
 }
 // 全局反馈按钮委托(挂一次,所有反馈按钮都能用)
 document.addEventListener('click', function(e){
@@ -1611,8 +1636,10 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
     var lowMidRaw = Math.max(cLow, cMid) / 100; // 取较大值代表主要遮挡层
     var lowMidPenalty = Math.pow(lowMidRaw, 0.45) * 0.6; // 指数<1在数学上会让小云量也被显著放大（更敏感），权重占0.6
 
-    // 高云（薄卷云）：少量存在仍可拍星轨，惩罚较轻，最高只贡献0.2
-    var highPenalty = (cHigh/100) * 0.2;
+    // 高云：少量薄卷云仍可拍星轨，惩罚较轻；但 >70% 追加非线性项——满天卷层云
+    // 会把银河"雾化"成朦胧光带，100% 高云有效遮挡 0.55，不再被误判为"接近完美"。
+    // 与简版 starCloudScore01 同口径，保证专业报告与逐时评分一致。
+    var highPenalty = (cHigh/100) * 0.2 + (cHigh > 70 ? (cHigh-70)/30*0.35 : 0);
 
     var effectiveBlockage = Math.min(1, lowMidPenalty + highPenalty); // 有效遮挡率 0-1
     var cloudScore = (1 - effectiveBlockage) * 100; // 转换为0-100云况得分
@@ -1633,6 +1660,9 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
 
     var transparencyScore = (1 - humidityPenalty) * 100;
     if(visibilityVeto) transparencyScore = Math.min(transparencyScore, 15); // 直接打到很低（非完全0，保留极端个例容错）
+    // AOD 气溶胶透明度门控（runStar 挂载的 _aodMap 逐时读取；缺数据中性，与简版 calcStar 同口径）
+    var aodH = (weatherData._aodMap && weatherData._aodMap[h.time[i]]!=null) ? weatherData._aodMap[h.time[i]] : null;
+    transparencyScore *= starAodGate(aodH);
 
     // ──────────────────────────────────────────────
     // ③ 风速与降水（基础可拍摄性）
@@ -1700,7 +1730,7 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
       moonBlocked: (moonTerrain && moonTerrain.blocked) || false,
       moonTerrainAng: moonTerrain ? moonTerrain.horizonAng : null,
       moonAltVal: moonTerrain ? moonTerrain.moonAlt : null,
-      cLow: cLow, cMid: cMid, cHigh: cHigh, rh: rh, vis: visKm, wind: wind, precip: precip
+      cLow: cLow, cMid: cMid, cHigh: cHigh, rh: rh, vis: visKm, wind: wind, precip: precip, aod: aodH
     });
   }
 
@@ -1797,6 +1827,7 @@ function buildStarReport(breakdown, windows, astro, galVisible, galNote, score){
 
   var avgCloudLow = Math.round(breakdown.reduce(function(a,b){return a+b.cLow;},0)/breakdown.length);
   var avgCloudMid = Math.round(breakdown.reduce(function(a,b){return a+b.cMid;},0)/breakdown.length);
+  var avgCloudHigh = Math.round(breakdown.reduce(function(a,b){return a+(b.cHigh||0);},0)/breakdown.length);
 
   // 统计当晚月亮在天空中的小时占比，判断"大半夜被月光淹没"的情况
   var moonUpHours = breakdown.filter(function(x){return x.moonUp;}).length;
@@ -1809,12 +1840,19 @@ function buildStarReport(breakdown, windows, astro, galVisible, galNote, score){
   var parts = [];
 
   // 开场：整体天气云况判断
+  // ── 修复：旧版此处只看低/中云就宣称"各层云量均低于10%，接近完美"，完全忽略高云——
+  // 当晚若是"低0/中0/高100"（GFS 常见的满格卷层云），报告说<10% 而夜间报表显示总云量
+  // 100%，两处自相矛盾。现在三层全部纳入并在文案里明示分层数值，与夜间报表口径统一。──
   if(avgCloudLow>40 || avgCloudMid>40){
     parts.push('今晚低云/中云覆盖明显（低云'+avgCloudLow+'%、中云'+avgCloudMid+'%），大部分时段视野会被遮挡，拍摄条件不理想');
+  } else if(avgCloudLow<10 && avgCloudMid<10 && avgCloudHigh<10){
+    parts.push('今晚各层云量均低于10%（低'+avgCloudLow+'/中'+avgCloudMid+'/高'+avgCloudHigh+'%），天空状况接近完美');
+  } else if(avgCloudLow<10 && avgCloudMid<10 && avgCloudHigh>=40){
+    parts.push('今晚低云/中云很少（低'+avgCloudLow+'%、中'+avgCloudMid+'%），但高云达'+avgCloudHigh+'%——卷云/卷层云会把银河"雾化"、削弱星点对比度，实际观感取决于高云厚薄，建议参考卫星云图确认');
   } else if(avgCloudLow<10 && avgCloudMid<10){
-    parts.push('今晚各层云量均低于10%，天空状况接近完美');
+    parts.push('今晚低云/中云很少（低'+avgCloudLow+'%、中'+avgCloudMid+'%），高云约'+avgCloudHigh+'%，天空基本通透，薄卷云略有影响');
   } else {
-    parts.push('今晚云况整体良好，局部时段可能有薄云');
+    parts.push('今晚云况整体良好（低'+avgCloudLow+'/中'+avgCloudMid+'/高'+avgCloudHigh+'%），局部时段可能有薄云');
   }
 
   // 月光叙述（核心自动化逻辑的文字体现）—— 区分"全程无月""部分时段无月""大半夜被月光淹没"三种情况
@@ -2834,12 +2872,16 @@ function buildConsensus(cmp){
   if(!cmp) return null;
   var n=cmp.basedOnN||0;
   var lvl=consensusLevel(cmp.spread||0, n);
+  // 数值化可信度（规格三）：三模型分数的标准差连续映射到 10-100。
+  // 与"极差三档"并存：三档给直觉判断，数值给精细对比（如 78% vs 52%）。
+  var confNum = computeConfidence([cmp.gfsScore, cmp.ecmwfScore, cmp.iconScore]);
   return {
     scores:{gfs:cmp.gfsScore, ecmwf:cmp.ecmwfScore, icon:cmp.iconScore},
     average:cmp.averageScore,
     spread:cmp.spread||0,
     n:n,
     level:lvl,
+    confidence:confNum,
     meta:consensusMeta(lvl)
   };
 }
@@ -2876,6 +2918,7 @@ function consensusPanelHTML(consensus, accent){
       +'<span style="color:#3a5a7a;">|</span>'
       +'<span style="padding:1px 9px;border-radius:6px;background:'+m.color+'18;color:'+m.color+';border:1px solid '+m.color+'55;font-weight:600;">📡 '+m.label+'</span>'
       +confidenceTagHTML(consensus)
+      +(consensus.confidence!=null?'<span style="font-family:monospace;font-size:10px;color:'+m.color+';font-weight:700;">'+consensus.confidence+'%</span>':'')
       +'<span style="margin-left:auto;color:#5a7a9a;font-size:9px;">'+(L?('based on '+consensus.n+' models'):('基于 '+consensus.n+' 个模型'))+'</span>'
     +'</div>';
 }
@@ -3129,6 +3172,10 @@ function bindDelegate(containerId, handlerMap){
 }
 function applyTabState(state, tabDefs){
   var active=state.activeTab || tabDefs[0].btn;
+  // 兜底：已保存的 activeTab 若指向不存在的页签（如已删除的 st2 每日评分），
+  // 回退到第一个页签，否则所有面板都会被隐藏成白屏。
+  var found=false; for(var fi=0;fi<tabDefs.length;fi++){ if(tabDefs[fi].btn===active){found=true;break;} }
+  if(!found){ active=tabDefs[0].btn; state.activeTab=active; }
   tabDefs.forEach(function(t){
     var b=document.getElementById(t.btn), p=document.getElementById(t.panel);
     if(b) b.className='tab'+(t.btn===active?' on':'');
@@ -3300,68 +3347,149 @@ function weightedGeoMean(parts){
   return Math.exp(acc/sumW);
 }
 
+// ── 平滑门控隶属度（smoothstep，3t²−2t³）：比线性更贴近物理量的渐变本质 ──
+// sUp：x 从 x0 升到 x1，输出 0→1（"越大越好"的门）
+// sDown：x 从 x0 升到 x1，输出 1→0（"越大越糟"的门）
+// 调参口诀：想让门更"严"，把两个边界一起往左移；想让过渡更"缓"，把 x0/x1 拉开。
+function sUp(x, x0, x1){ if(x==null) return 0.5; var t=clamp01((x-x0)/(x1-x0)); return t*t*(3-2*t); }
+function sDown(x, x0, x1){ return x==null?0.5:1-sUp(x,x0,x1); }
+
 var FeatureModel = {
-  // ── 火烧云 ──
+  // ═══════════════════════════════════════════════════════════════════
+  // 🔥 火烧云 —— 门控乘法链版
+  // 总分 = 100 × Π(门控) × 加权几何平均(软特征)
+  // 门控（任一趋 0 → 总分趋 0）：
+  //   G1 本地低云（视线遮挡）  G2 上游光路低云（光源切断）
+  //   G3 太阳几何窗口          G4 AOD 消光      G5 正在降雨
+  // 软特征（几何平均，短板效应）：画布(反射面)、通透度、水汽
+  // ═══════════════════════════════════════════════════════════════════
   glow: function(r, ctx){
     var ch=r.cHigh||0, cm=r.cMid||0, cl=r.cLow||0;
-    // F1 画布：高/中云做染色画布（高云为主）。低云不在这里，交给 F_horizon。
-    var canvas = clamp01((ch*1.0 + cm*0.6)/55);                 // 0~1，~55%画布即满
-    var canvasQ = plateau(ch, 25, 60, 35);                      // 高云"黄金带"质量（连续）
-    var fCloud = clamp01(0.5*canvas + 0.5*canvasQ);
-    // F2 太阳几何（仰角窗口，连续）：-6~+2°最佳
+    var gates=[], warnings=[];
+
+    // ── G1 本地低云门（核心门控：低云>40% 开始显著遮视线/挡地平线进光）──
+    // 边界：≤20% 不罚；20→70% 平滑降到 0（40% 处 ≈0.66，55% 处 ≈0.26，70%+ 封死）。
+    // 想按规格收紧到"40% 即重罚"：把 (20,70) 改成 (15,55)。
+    var gLocalLow = sDown(cl, 20, 70);
+    gates.push({label:'本地低云门', mult:gLocalLow, note:'低云 '+Math.round(cl)+'%'});
+
+    // ── G2 上游光路门（光源切断判定）──
+    // runGlow 沿日出/日落方位在 50/150km 采样低云（这正是"光路点"——日出/日落时刻
+    // 阳光掠地光线经过的近地空域；250km 点可后续加采样点扩展，当前 150km 已覆盖主消光段）。
+    // 取值优先级：ctx.beamLow（调用方显式给）→ 事件对应扇区（r.cLowSR/SS）→ 主点 cLow 回退。
+    // 边界：≤25% 通畅；50% 处 ≈0.2（对应规格"扣减80%"）；75%+ ≈0.02（一票否决级）。
+    var beamLow = (ctx&&ctx.beamLow!=null) ? ctx.beamLow
+                : (ctx&&ctx.event==='sr'&&r.cLowSR!=null) ? r.cLowSR
+                : (ctx&&ctx.event==='ss'&&r.cLowSS!=null) ? r.cLowSS
+                : (r.cLowSS!=null?r.cLowSS:(r.cLowSR!=null?r.cLowSR:null));
+    var gBeam;
+    if(beamLow==null){ gBeam=1.0; }                            // 无扇区数据（首页/共识路径）：中性，绝不因缺数据罚分
+    else { gBeam = Math.max(0.02, sDown(beamLow, 25, 60) * (beamLow>60?0.3:1)); }
+    gates.push({label:'上游光路门', mult:gBeam, note:beamLow!=null?('光路低云 '+Math.round(beamLow)+'%'):'无扇区数据,中性'});
+
+    // ── G3 太阳几何门（不在窗口=没有霞，这是必要条件而非加权项）──
+    // -6°~+2° 最佳平台；向下 8° 内、向上 8° 内平滑归零。
     var alt = (r.sol&&r.sol.alt!=null)?r.sol.alt:null;
-    var fSun = alt==null?0.5: plateau(alt, -6, 2, 8);
-    // F3 大气清透：【只用能见度】代表通透度，湿度不在这里（避免与水汽重复）
+    var gSun = alt==null?0.5: plateau(alt, -6, 2, 8);
+    gates.push({label:'太阳几何门', mult:gSun, note:alt!=null?('仰角 '+alt.toFixed(1)+'°'):'仰角未知'});
+
+    // ── G4 AOD 消光门（与 legacy 共用 glowAodGate 曲线，A/B 同数据基础；缺数据中性）──
+    var gAod = glowAodGate(r.aod).mult;
+    if(r.aod!=null) gates.push({label:'AOD消光门', mult:gAod, note:'AOD '+r.aod.toFixed(2)});
+
+    // ── G5 降雨门（正在显著降雨=雨幕不是霞）──
+    var gRain = (r.precip!=null && r.precip>0.5) ? 0.1 : 1.0;
+    if(gRain<1) gates.push({label:'降雨门', mult:gRain, note:'当前 '+r.precip.toFixed(1)+'mm/h'});
+
+    // ── 软特征 F1 画布/反射面 ──
+    // ⚠️ 规格与实测数据的裁决：规格要求"中云(高积云)最佳、高云次之"，但 2026-07 PredLog
+    // 里 cHigh≈100 且 cMid≈0 的实拍 good 样本有 5 条——高积云大烧与满天卷云大烧【都真实存在】。
+    // 因此不做互斥排序，而是"任一层达标即可扛起画布"的 max 融合：
+    //   量：canvas = (中云×1.0 + 高云×0.9)/55，中云权重按规格略高；
+    //   质：中云黄金带 tri(cm,10,35,75)，高云黄金带 tri 上台阶后缓尾（与 legacy 校准同步），
+    //       取两层质量的较大值——哪层是主载体就按哪层的质量算。
+    var canvasAmt = clamp01((cm*1.0 + ch*0.9)/55);
+    var qMid  = tri(cm, 5, 35, 80);                            // 中云 35% 峰值（高积云鱼鳞天）
+    var qHigh = ch<=60 ? tri(ch, 8, 42, 110) : clamp01(0.85-(ch-60)/90*0.35); // 高云 42% 峰值，满格缓尾不误杀
+    // 直接辐射厚薄判别（runGlow 挂载；与 legacy 同信号）：厚云确认时压质量，薄云确认时确权
+    if(r.hiTrans!=null && ch>70){
+      if(r.hiTrans>=0.45) qHigh=Math.max(qHigh,0.9);
+      else if(r.hiTrans<0.12) qHigh=Math.min(qHigh,0.3);
+    }
+    var fCanvas = clamp01(0.45*canvasAmt + 0.55*Math.max(qMid,qHigh));
+
+    // F2 通透度（只用能见度一处；AOD 已在门控，不重复计权）
     var visKm = r.vis!=null?r.vis/1000:null;
     var fAir = visKm==null?0.6: plateau(visKm, 12, 60, 12);
-    // F4 水汽充沛度：【只用露点差】一处代表水汽（不再既算rh又算dew）
+    // F3 水汽（只用露点差一处）：适中最利成霞
     var dd = (r.temp!=null?r.temp:20)-(r.dew!=null?r.dew:15);
-    var fMoist = tri(dd, 0, 5, 18);                            // 露点差适中最利成霞
-    // F5 地平线进光（低云遮挡）——【修复】这是硬物理门控（光进不来=整场哑火），
-    //   不能放进几何平均：1e-4 下限会把"完全封死"兜在 ~23 分。移出作真乘法门，
-    //   低云 70%+ 时平滑压到 0。软特征留在几何平均里，门控在外面乘。
-    var gateHorizon = clamp01(1 - cl/70);
-    // 雨：概率语义的乘性调节（适量雨后放晴↑，正在大雨↓），不是 +分
-    var rainAdj = 1.0;
-    if(r.precip>0.5) rainAdj=0.15;                            // 正在显著降雨：物理压制
-    else if(ctx && ctx.prevRain) rainAdj=1.08;               // 雨后放晴：小幅概率提升（封顶由几何均值自然约束）
-    var parts = {
-      cloud:{v:fCloud, w:0.34}, sun:{v:fSun, w:0.22},
-      air:{v:fAir, w:0.16}, moist:{v:fMoist, w:0.12}
-    };
-    // AOD 消光门控：与 legacy 引擎共用同一条曲线（glowAodGate），保证 A/B 对比
-    // 建立在相同的数据基础上；r.aod 为空时中性 1.0。
-    var gAod = glowAodGate(r.aod).mult;
-    var base = weightedGeoMean(parts) * gateHorizon * rainAdj * gAod;
-    return { score: Math.round(clamp01(base)*100),
-             features:{cloud:fCloud,sun:fSun,air:fAir,moist:fMoist,horizon:gateHorizon,rainAdj:rainAdj,aod:gAod} };
+    var fMoist = tri(dd, 0, 5, 18);
+
+    var soft = weightedGeoMean({ canvas:{v:fCanvas,w:0.55}, air:{v:fAir,w:0.27}, moist:{v:fMoist,w:0.18} });
+    var rainBonus = (ctx && ctx.prevRain && gRain===1) ? 1.08 : 1.0;   // 雨后放晴：小幅概率提升
+    var score = Math.round(clamp01(soft * gLocalLow * gBeam * gSun * gAod * gRain * rainBonus)*100);
+    return { score:score, gates:gates, warnings:warnings,
+             features:{canvas:fCanvas,air:fAir,moist:fMoist,localLow:gLocalLow,beam:gBeam,sun:gSun,aod:gAod} };
   },
-  // ── 云海（二：用云底+逆温，100%云量不再误扣）──
+
+  // ═══════════════════════════════════════════════════════════════════
+  // 🌊 云海 —— 门控乘法链版
+  // 门控：G1 低云充沛  G2 中高云通透(蓝天反差)  G3 吃席判定(被雾吞没→清零)
+  //       G4 边界层风  G5 降雨
+  // 软特征：逆温质量、湿度充沛、俯瞰优势（海拔 vs 逆温盖高度的代理研判）
+  // ═══════════════════════════════════════════════════════════════════
   cloud: function(r, elev){
-    // F1 逆温（有盖子云海才稳）—复用既有分析（纯读取，不改）
+    var gates=[], warnings=[];
+    var cl = r.cLow!=null?r.cLow:(r.cloud!=null?r.cloud*0.55:null);   // 分层缺失时以总云量近似
+    var cm = r.cMid!=null?r.cMid:0, ch = r.cHigh!=null?r.cHigh:0;
+
+    // ── G1 低云充沛门：云海本体就是低云/雾。<40% 趋 0，≥70% 满（规格口径，平滑过渡）──
+    var gLowRich = sUp(cl, 35, 70);
+    gates.push({label:'低云充沛门', mult:gLowRich, note:'低云 '+Math.round(cl!=null?cl:0)+'%'});
+
+    // ── G2 中高云通透门：云海之上必须是蓝天，中/高云多则"云海+阴天"无反差。
+    // 取两层较大值；≤25% 不罚，40% 处 ≈0.6，65%+ 压到 ~0.08（规格"<40%"的平滑化）──
+    var above = Math.max(cm, ch);
+    var gAbove = Math.max(0.08, sDown(above, 25, 65));
+    gates.push({label:'上层通透门', mult:gAbove, note:'中云 '+Math.round(cm)+'% / 高云 '+Math.round(ch)+'%'});
+
+    // ── G3 吃席判定门（观测点被雾吞没 → 清零）──
+    // 物理：站在云海【里面】而不是【上面】——湿度饱和 + 能见度极低同时成立时，
+    // 机位就在雾中，什么也拍不到。两个隶属度相乘构成"吞没度"，门 = 1 − 吞没度。
+    //   饱和度：rh 95→99.5% 升到 1；贴地雾：vis 3km→0.5km 降段（vis 缺失用露点差<1℃ 代理）。
+    var visKm2 = r.vis!=null?r.vis/1000:null;
+    var satIn = sUp(r.rh, 95, 99.5);
+    var fogIn = visKm2!=null ? sDown(visKm2, 0.5, 3) : sUp(1-((r.temp||15)-(r.dew||10)), 0, 1); // 代理：露点差≤0℃ 视为已成雾
+    var gEngulf = clamp01(1 - satIn*fogIn);
+    if(gEngulf<0.98) gates.push({label:'吃席判定门', mult:gEngulf, note:'湿度 '+Math.round(r.rh||0)+'%'+(visKm2!=null?(' / 能见度 '+visKm2.toFixed(1)+'km'):'')+(gEngulf<0.2?' — 机位恐在雾中':'')});
+    if(gEngulf<0.3) warnings.push('⚠️ 机位可能被雾吞没（"吃席"），建议上移海拔或改选更高机位');
+
+    // ── G4 边界层风门：>5m/s(18km/h) 起平滑递减，45km/h(12.5m/s) 归零（规格口径）。
+    // 850hPa 风（≈云海顶面高度）可用时取两者较大——顶面被撕散比地面风更致命。──
+    var wEff = Math.max(r.wind!=null?r.wind:0, r.w850!=null?r.w850*0.8:0); // 850风×0.8 折算到等效威胁
+    var gWind = sDown(wEff, 18, 45);
+    gates.push({label:'风撕散门', mult:gWind, note:'等效风 '+Math.round(wEff)+'km/h'});
+
+    // ── G5 降雨门 ──
+    var gRain2 = (r.precip!=null && r.precip>0.5)?0.2:(r.precip!=null&&r.precip>0.1?0.6:1.0);
+    if(gRain2<1) gates.push({label:'降雨门', mult:gRain2, note:r.precip.toFixed(1)+'mm/h'});
+
+    // ── 软特征 ──
+    // F1 逆温质量（盖子）：复用多气压层分析
     var inv = (typeof analyzeInversionLayer==='function') ? analyzeInversionLayer(r) : null;
-    var fInv = inv ? (inv.isInversion===false?0.15 : inv.isHighQuality?1.0 : 0.7) : 0.6;
-    // F2a 饱和度：LCL(相对地面高度,AGL) 越小 → 近地空气越接近饱和 → 雾/层云越易贴地形成。
-    //   【修复】原实现把 elev(海拔,ASL) 与 lclH(AGL) 直接相减 —— 量纲混用，海雾等低海拔
-    //   场景会给出错误高分。没有格点地形海拔就无法换算真实云底海拔，因此改为两个
-    //   量纲各自自洽的正交特征：饱和度(纯AGL) + 海拔优势(纯ASL)。
-    var lcl = (typeof lclH==='function') ? lclH(r.temp, r.dew!=null?r.dew:r.temp-4) : null;
-    var fSat = lcl==null?0.6 : clamp01(1 - lcl/800);          // LCL≥800m：空气太干，难成雾
-    // F2b 海拔优势：山地云海高度区间(800m+)加分；低海拔不硬卡(平流雾/海雾仍可拍)，给中性分
-    var fElev = elev==null?0.6 : clamp01(0.5 + Math.min(elev,2500)/2500*0.5);
-    // F3 云量：不再"超90%扣分"。配合近饱和+逆温，满云量是超级云海。单调饱和。
-    var fCover = clamp01((r.cloud||0)/60);                    // 60%+即足量，100%不罚
-    // F4 湿度充沛（只一处代表水汽）
-    var fHumid = plateau(r.rh, 80, 100, 25);
-    // F5 风（撕散云面）—低风好
-    var w = r.w850!=null?r.w850:(r.wind!=null?r.wind:0);
-    var fWind = clamp01(1 - w/54);
-    var parts = {
-      inv:{v:fInv,w:0.26}, sat:{v:fSat,w:0.14}, elevAdv:{v:fElev,w:0.08},
-      cover:{v:fCover,w:0.16}, humid:{v:fHumid,w:0.20}, wind:{v:fWind,w:0.16}
-    };
-    var rainAdj = (r.precip!=null && r.precip>0.5)?0.4:1.0;
-    // 辐射雾前兆（与 legacy 同一套判据/系数，A/B 对比同数据基础；单侧只加不减）
+    var fInv = inv ? (inv.isInversion===false?0.15 : inv.isHighQuality?1.0 : 0.65) : 0.55;
+    // F2 湿度充沛（云海原料；与吃席门方向相反但区间不同：85-97% 是"脚下有雾我在雾上"的甜区）
+    var fHumid = plateau(r.rh, 82, 97, 20);
+    // F3 俯瞰优势（海拔 vs 云顶的代理研判）：
+    //   API 无直接云顶高度，用【逆温盖子层的近似海拔】做云顶上限代理——逆温层压住云顶，
+    //   云顶不会显著高于盖子层。盖子层海拔由动态选层结果近似：850hPa≈1500m / 700hPa≈3000m / 500hPa≈5500m。
+    //   观测点海拔明显高于"盖子层×0.75"→ 大概率在云海之上（俯瞰位）；反之趋中性（平流雾/海雾平视也可拍）。
+    //   ⚠️ 这是代理研判非硬门控：单点探空推不出真实云顶，误差可到数百米，不做一票否决。
+    var capAlt = (r.sp==null||r.sp>=850)?1500:(r.sp>=700?3000:5500);
+    var fVantage = (elev==null)?0.6 : clamp01(0.45 + sUp(elev, capAlt*0.35, capAlt*0.85)*0.55);
+    var soft2 = weightedGeoMean({ inv:{v:fInv,w:0.42}, humid:{v:fHumid,w:0.33}, vantage:{v:fVantage,w:0.25} });
+
+    // 辐射雾前兆（单侧只加不减，与 legacy 同判据/系数）
     var radAdj=1.0;
     if(r.prevEveRain!=null && r.nightClearFrac!=null){
       var RF2=CONFIG.cloud.radFog;
@@ -3370,73 +3498,152 @@ var FeatureModel = {
       if(rOK && cOK) radAdj = (r.wind!=null && r.wind<RF2.calmWind)?RF2.strongMult:RF2.midMult;
       else if(rOK) radAdj = RF2.weakMult;
     }
-    return { score: Math.round(clamp01(weightedGeoMean(parts)*rainAdj*radAdj)*100),
-             features:{inv:fInv,sat:fSat,elevAdv:fElev,cover:fCover,humid:fHumid,wind:fWind,radAdj:radAdj} };
+    var score = Math.round(clamp01(soft2 * gLowRich * gAbove * gEngulf * gWind * gRain2 * radAdj)*100);
+    return { score:score, gates:gates, warnings:warnings,
+             features:{inv:fInv,humid:fHumid,vantage:fVantage,lowRich:gLowRich,above:gAbove,engulf:gEngulf,wind:gWind,radAdj:radAdj} };
   },
-  // ── 星空（三：本就接近乘法，这里全连续）──
+
+  // ═══════════════════════════════════════════════════════════════════
+  // 🌌 星空 —— 门控乘法链版
+  // 门控：G1-3 分层云量（高云高权重）  G4 暗夜  G5 月光（满月在天→归零）
+  //       G6 光污染  G7 降雨  G8 结露修正
+  // 软特征：透明度（湿度+能见度+AOD）、长曝稳定
+  // ═══════════════════════════════════════════════════════════════════
   star: function(r, moonPh, lp, sunAlt){
+    var gates=[], warnings=[];
     var darkF = (typeof starDarkGate==='function') ? starDarkGate(sunAlt) : null;
     if(darkF==null){ var h=new Date(r.time).getHours(); darkF=(h>=22||h<=3)?1:(h>=20||h<=5)?0.7:0; }
-    if(darkF<=0) return {score:0, features:{dark:0}};
+    if(darkF<=0) return {score:0, gates:[{label:'暗夜门', mult:0, note:'天未黑'}], warnings:[], features:{dark:0}};
+    gates.push({label:'暗夜门', mult:darkF, note:sunAlt!=null?('太阳 '+sunAlt.toFixed(0)+'°'):''});
+
     var ch=r.cHigh||0, cm=r.cMid||0, cl=r.cLow||0;
-    var fClear = clamp01(1 - (cl*1.0 + cm*0.8 + ch*0.4)/80);  // 云越少越好（连续）
+    // ── G1-3 分层云量门（规格：各层<15% 才理想；高云即便薄也让星点发肥，扣分权重高）──
+    // 低/中云：不透明遮挡，10→45% 平滑封死；高云：8→50%，且下限压得更深（0.03 vs 0.05）。
+    // 想更严：把上边界(45/45/50)整体左移。
+    var gLow  = Math.max(0.05, sDown(cl, 10, 45));
+    var gMid  = Math.max(0.05, sDown(cm, 10, 45));
+    var gHigh = Math.max(0.03, sDown(ch, 8, 50));
+    gates.push({label:'低云门', mult:gLow, note:Math.round(cl)+'%'});
+    gates.push({label:'中云门', mult:gMid, note:Math.round(cm)+'%'});
+    gates.push({label:'高云门', mult:gHigh, note:Math.round(ch)+'%（卷云致星点发肥）'});
+
+    // ── G5 月光门（规格：月亮在地平线上 且 满月附近 → 归零）──
+    // r.moonUp === false（月在地平线下）→ 门恒为 1，任何月相都无干扰（自动避让核心）；
+    // 月在天上（true 或未知，未知按保守=在天）→ 随月面亮度平滑压制，亮度≥96% 真归零。
     var ill = (typeof moonIll==='function')?moonIll(moonPh):20;
-    var fMoon = clamp01(1 - ill/100*0.92);                   // 月越亮越压（连续，不再分档）
-    var rh = r.rh!=null?r.rh:50;
-    var fTrans = clamp01(1 - Math.max(0,rh-70)/30*0.7);      // 透明度（湿度一处）
-    var visKm = r.vis!=null?r.vis/1000:null;
-    if(visKm!=null && visKm<10) fTrans=Math.min(fTrans,0.2);
-    var fWind = clamp01(1 - Math.max(0,(r.wind||0)-35)/40);  // 长曝稳定
-    var fLp = (typeof starLpGate==='function')?starLpGate(lp):clamp01(1-(lp-1)/8);
-    var parts = {
-      clear:{v:fClear,w:0.30}, moon:{v:fMoon,w:0.24}, trans:{v:fTrans,w:0.18},
-      wind:{v:fWind,w:0.10}, lp:{v:fLp,w:0.18}
-    };
-    var base = weightedGeoMean(parts) * darkF;               // 暗夜门控仍是硬乘子
-    var rainAdj = (r.precip!=null && r.precip>0.3)?0.1:1.0;
-    return { score: Math.round(clamp01(base*rainAdj)*100),
-             features:{clear:fClear,moon:fMoon,trans:fTrans,wind:fWind,lp:fLp,dark:darkF} };
+    var gMoon;
+    if(r.moonUp===false) gMoon=1.0;
+    else gMoon = sDown(ill, 8, 96);                            // 新月≈1；半月≈0.55；满月→0
+    gates.push({label:'月光门', mult:gMoon, note:(r.moonUp===false?'月在地平线下':'月面亮度 '+Math.round(ill)+'%')});
+
+    // ── G6 光污染门（共用曲线）──
+    var gLp = (typeof starLpGate==='function')?starLpGate(lp):clamp01(1-(lp-1)/8);
+    gates.push({label:'光污染门', mult:gLp, note:'波特尔 '+lp+' 级'});
+
+    // ── G7 降雨门 ──
+    var gRain3 = (r.precip!=null && r.precip>0.3)?0.05:1.0;
+    if(gRain3<1) gates.push({label:'降雨门', mult:gRain3, note:r.precip.toFixed(1)+'mm/h'});
+
+    // ── G8 结露修正门（规格：露点差<2℃ 极易结露，警告+扣减，非归零）──
+    // 露点差 0.5→2.5℃ 之间门从 0.6 升回 1.0；镜头加热带可解，故只扣体验分不判死。
+    var dd2 = (r.temp!=null?r.temp:15)-(r.dew!=null?r.dew:10);
+    var gDew = 0.6 + 0.4*sUp(dd2, 0.5, 2.5);
+    if(dd2<2){ warnings.push('💧 露点差仅 '+dd2.toFixed(1)+'℃，镜头极易结露——务必携带镜头加热带/化学暖贴'); gates.push({label:'结露修正门', mult:gDew, note:'露点差 '+dd2.toFixed(1)+'℃'}); }
+
+    // ── 软特征：透明度（湿度 + 能见度 + AOD 三合一，方向一致不重复计权）、长曝稳定 ──
+    var fTransH = sDown(r.rh!=null?r.rh:50, 70, 100);
+    var visKm3 = r.vis!=null?r.vis/1000:null;
+    var fTransV = visKm3==null?0.7: sUp(visKm3, 8, 30);
+    var fTransA = (typeof starAodGate==='function')?starAodGate(r.aod!=null?r.aod:null):1.0;
+    var fTrans = clamp01(Math.min(fTransH*0.4+fTransV*0.6, 1) * fTransA);
+    var fWind3 = sDown(r.wind!=null?r.wind:0, 30, 70);
+    var soft3 = weightedGeoMean({ trans:{v:fTrans,w:0.65}, wind:{v:fWind3,w:0.35} });
+
+    var score = Math.round(clamp01(soft3 * darkF * gLow * gMid * gHigh * gMoon * gLp * gRain3 * gDew)*100);
+    return { score:score, gates:gates, warnings:warnings,
+             features:{trans:fTrans,wind:fWind3,dark:darkF,cloudLow:gLow,cloudMid:gMid,cloudHigh:gHigh,moon:gMoon,lp:gLp,dew:gDew} };
   },
-  // ── 日照金山 ──
+
+  // ═══════════════════════════════════════════════════════════════════
+  // 🏔️ 日照金山 —— 门控乘法链版
+  // 门控：G1 太阳几何(含山顶下沉角)  G2 本地低/中云（近零容忍，陡峭平滑门）
+  //       G3 光路低云(扇区)  G4 通透度(能见度×AOD)  G5 雪线  G6 方位偏角  G7 降雨
+  // 软特征：海拔差、反差(观拍点在阴影)
+  // ═══════════════════════════════════════════════════════════════════
   alps: function(r, peakElevM, viewerElevM, peakBearingDeg){
+    var gates=[], warnings=[];
     var alt = r.sol?r.sol.alt:null;
     var dip = CONFIG.alps.dipCoef*Math.sqrt(Math.max(0,peakElevM||0))/60;
     var effAlt = (alt!=null?alt:0)+dip;
-    var fAlt = plateau(effAlt, -2, 3, 8);                    // 有效仰角窗口
-    var fContrast = alt==null?0.6: clamp01(1-Math.max(0,alt-3)/8); // 观拍点在阴影
-    var elevDiff = Math.max(0,(peakElevM||0)-(viewerElevM||0));
-    var fElev = clamp01(elevDiff/1500);                      // 高差越大越好
-    var fAz;
-    if(peakBearingDeg==null || !r.sol || r.sol.az==null) fAz=0.7;
-    else { var d=Math.abs(angDiff(peakBearingDeg,r.sol.az)); fAz=clamp01(1-d/45); }
-    var cLow=r.cLow!=null?r.cLow:(r.cloud||0)*0.4, cHigh=r.cHigh!=null?r.cHigh:(r.cloud||0)*0.3;
-    var fClear = clamp01(1-cLow/40) * plateau(cHigh,0,40,30); // 低云遮山↓，适量高云染色↑
-    // 雪线【修复】：积雪是"日照金山"的定义性前提（无雪即无"金山"可照），与地平线进光
-    //   同属硬物理门控 —— 作乘子而非几何平均成员，否则只压 ~20% 太温和。
-    //   fzl(0°C层,海平面起算) 与峰顶海拔量纲一致可直接比；峰顶高出冰点层 → 稳定积雪(→1)；
-    //   fzl 高出峰顶 800m+ → 无雪，压到 0.15（岩石山低角度光仍有弱染色，与选点红色警告口径一致）。
-    var gateSnow;
-    if(r.fzl==null || peakElevM==null) gateSnow=0.85;        // 数据缺失：轻微保守，不妄断
-    else gateSnow = Math.max(0.15, clamp01(0.15 + ((peakElevM - r.fzl) + 800)/1100*0.85));
-    // 光路低云门控：与 legacy 同一条曲线（CONFIG.alps.beamGate），A/B 同数据基础；无扇区数据中性
-    var gateBeam=1.0;
+
+    // ── G1 太阳几何门 ──
+    var gAlt = plateau(effAlt, -2, 3, 8);
+    gates.push({label:'太阳几何门', mult:gAlt, note:'有效仰角 '+effAlt.toFixed(1)+'°(含下沉角+'+dip.toFixed(1)+'°)'});
+
+    // ── G2 本地云近零容忍门（规格：<10% 才理想）──
+    // 陡峭但平滑：低云 5→32%、中云 8→38% 各自封死（10% 处 ≈0.93/0.97，30% 处 ≈0.02/0.12）。
+    // 刻意不用旧版">10%一刀切"——"山下有云山顶被照亮"是真实常见的出片场景，
+    // 留 0.06 地板给"云缝奇迹"；想按规格卡死到 <10%，把上边界改成 (5,18)/(8,22)。
+    var cLow=r.cLow!=null?r.cLow:(r.cloud||0)*0.4;
+    var cMid=r.cMid!=null?r.cMid:(r.cloud||0)*0.3;
+    var cHigh=r.cHigh!=null?r.cHigh:(r.cloud||0)*0.3;
+    var gLocal = Math.max(0.06, sDown(cLow,5,32) * sDown(cMid,8,38));
+    gates.push({label:'本地云零容忍门', mult:gLocal, note:'低 '+Math.round(cLow)+'% / 中 '+Math.round(cMid)+'%'});
+
+    // ── G3 光路低云门（扇区采样；与 legacy 同曲线，缺数据中性）──
+    var gBeam2=1.0;
     if(r.cLowBeam!=null){
       var BG2=CONFIG.alps.beamGate, cb2=r.cLowBeam;
-      if(cb2<=BG2.clear) gateBeam=1.0;
-      else if(cb2<=BG2.mid) gateBeam=1.0-(cb2-BG2.clear)/(BG2.mid-BG2.clear)*0.25;
-      else if(cb2<=BG2.heavy) gateBeam=0.75-(cb2-BG2.mid)/(BG2.heavy-BG2.mid)*0.40;
-      else gateBeam=Math.max(BG2.floor, 0.35-(cb2-BG2.heavy)/30*0.20);
+      if(cb2<=BG2.clear) gBeam2=1.0;
+      else if(cb2<=BG2.mid) gBeam2=1.0-(cb2-BG2.clear)/(BG2.mid-BG2.clear)*0.25;
+      else if(cb2<=BG2.heavy) gBeam2=0.75-(cb2-BG2.mid)/(BG2.heavy-BG2.mid)*0.40;
+      else gBeam2=Math.max(BG2.floor, 0.35-(cb2-BG2.heavy)/30*0.20);
+      gates.push({label:'光路低云门', mult:gBeam2, note:'扇区低云 '+Math.round(cb2)+'%'});
     }
-    var parts = {
-      alt:{v:fAlt,w:0.28}, contrast:{v:fContrast,w:0.14}, elev:{v:fElev,w:0.24},
-      az:{v:fAz,w:0.18}, clear:{v:fClear,w:0.16}
-    };
-    var rainAdj = (r.precip!=null && r.precip>0.3)?0.2:1.0;
-    return { score: Math.round(clamp01(weightedGeoMean(parts)*gateSnow*gateBeam*rainAdj)*100),
-             features:{alt:fAlt,contrast:fContrast,elev:fElev,az:fAz,clear:fClear,snow:gateSnow,beam:gateBeam} };
+
+    // ── G4 通透度门（能见度 × AOD；湿霾天直射光衰减→金山变白山/黑山）──
+    var visKm4 = r.vis!=null?r.vis/1000:null;
+    var gVis = visKm4==null?0.8: (0.15+0.85*sUp(visKm4, 6, 22));
+    var gAod2 = (r.aod!=null && typeof glowAodGate==='function')?glowAodGate(r.aod).mult:1.0;
+    var gAir2 = clamp01(gVis*gAod2);
+    gates.push({label:'通透度门', mult:gAir2, note:(visKm4!=null?('能见度 '+Math.round(visKm4)+'km'):'能见度未知')+(r.aod!=null?(' · AOD '+r.aod.toFixed(2)):'')});
+    if(gAir2<0.45) warnings.push('🌫️ 大气通透度差，金山恐发灰（"白山/灰山"），建议改日');
+
+    // ── G5 雪线门（无雪即无"金"可照；与 legacy 同曲线）──
+    var gSnow;
+    if(r.fzl==null || peakElevM==null) gSnow=0.85;
+    else gSnow = Math.max(0.15, clamp01(0.15 + ((peakElevM - r.fzl) + 800)/1100*0.85));
+    gates.push({label:'雪线门', mult:gSnow, note:r.fzl!=null?('0°C层 '+Math.round(r.fzl)+'m vs 峰顶 '+Math.round(peakElevM||0)+'m'):'冰点层数据缺失'});
+
+    // ── G6 方位偏角门（规格：±20° 内近满分，超出按 cos 加速衰减）──
+    // Δθ≤20° → 1.0~0.94 缓降；>20° → cos(Δθ)^1.5 加速衰减（30°≈0.80→^1.5≈0.71，45°≈0.5→0.35，60°≈0.18）。
+    // 方位未知（极简模式传 null）→ 0.75 中性偏保守，不给死满分。
+    var gAz;
+    if(peakBearingDeg==null || !r.sol || r.sol.az==null){ gAz=0.75; }
+    else {
+      var dth=Math.abs(angDiff(peakBearingDeg, r.sol.az));
+      // cos² = 照度余弦定律 × 受光面投影收缩，"加速衰减"的物理来源；
+      // 30°→0.75, 45°→0.50, 60°→0.25, 75°→0.07。想更宽容改回 cos^1.5。
+      gAz = dth<=20 ? 1-dth/20*0.06 : Math.max(0.04, Math.pow(Math.cos(Math.min(dth,85)*Math.PI/180), 2));
+      gates.push({label:'方位偏角门', mult:gAz, note:'偏角 '+Math.round(dth)+'°'+(dth>35?'（光照不到这一面）':'')});
+    }
+
+    // ── G7 降雨门 ──
+    var gRain4 = (r.precip!=null && r.precip>0.3)?0.15:1.0;
+    if(gRain4<1) gates.push({label:'降雨门', mult:gRain4, note:r.precip.toFixed(1)+'mm/h'});
+
+    // ── 软特征：海拔差、反差（观拍点在阴影里，山亮谷暗）；适量高云染色小幅增益 ──
+    var elevDiff = Math.max(0,(peakElevM||0)-(viewerElevM||0));
+    var fElev = sUp(elevDiff, 200, 1400);
+    var fContrast = alt==null?0.6: sDown(alt, 3, 10);
+    var fHighTint = 0.85 + 0.15*tri(cHigh, 0, 25, 55);         // 10-40% 薄高云给金山添彩，只加不判死
+    var soft4 = weightedGeoMean({ elev:{v:fElev,w:0.5}, contrast:{v:fContrast,w:0.3}, tint:{v:fHighTint,w:0.2} });
+
+    var score = Math.round(clamp01(soft4 * gAlt * gLocal * gBeam2 * gAir2 * gSnow * gAz * gRain4)*100);
+    return { score:score, gates:gates, warnings:warnings,
+             features:{elev:fElev,contrast:fContrast,tint:fHighTint,sunGate:gAlt,local:gLocal,beam:gBeam2,air:gAir2,snow:gSnow,az:gAz} };
   }
 };
-
 // ── 六：Confidence（预测可信度，与分数解耦）──
 // 现在的"分数"混淆了两件事：天气好不好、模型确不确定。Confidence 把后者单列：
 // 多模型(GFS/ECMWF/ICON)对同一点同一时刻给的分歧越大 → 越不可信。
@@ -3445,7 +3652,9 @@ function computeConfidence(scores){
   var xs = (scores||[]).filter(function(v){return typeof v==='number' && isFinite(v);});
   if(xs.length<2) return null;                               // 只有一个模型：无法评估分歧
   var mean = xs.reduce(function(a,b){return a+b;},0)/xs.length;
-  var varr = xs.reduce(function(a,b){return a+(b-mean)*(b-mean);},0)/xs.length;
+  // 样本方差(n−1)：GFS/EC/ICON 只是对真实大气的 n 次抽样，n−1 才是分歧的无偏估计——
+  // 尤其 n=3 时总体方差会系统性低估分歧，给出虚高的可信度。
+  var varr = xs.reduce(function(a,b){return a+(b-mean)*(b-mean);},0)/(xs.length-1);
   var sd = Math.sqrt(varr);
   // 分歧→可信度：标准差 0 → 100%；标准差 ≥30 分 → ~10%。连续映射。
   return Math.round(clamp01(1 - sd/30)*90 + 10);
@@ -3683,6 +3892,14 @@ function calcCloud(r, elev){
   }
   qualityMult *= radMult;
   var score = Math.round(Math.min(CONFIG.cloud.scoreCap, Math.max(0, base*qualityMult)));
+  // ── 2026-07 PredLog 校准：云海高分段单侧压缩 ──
+  // 数据证据：黄山 6-27 预测 71/80 双双 bad，而 26-46 分段 4/4 good——分数分布斜率过陡，
+  // 高分段过度自信。云海强依赖逆温层预报，而边界层逆温恰是 9-25km 格点模型的弱项。
+  // 单侧压缩：只压 70 分以上的部分（×0.7），低分段一分不动（低分判"没戏"的正确样本不受影响）。
+  if(score>70){ var _preC=score; score=Math.round(70+(score-70)*0.7); _g.push({label:'高分段压缩', mult:(score/_preC), note:'逆温预报是格点模型弱项，70分以上单侧压缩(PredLog校准)'}); }
+  // ── 逆温数据缺失封顶：isInversion===null（对应气压层数据缺失）时走的是"中性 0.3"假设，
+  //   高分不能建立在"数据缺失的中性假设"之上——封顶 72，让缺数据的场景最多到"值得关注"。
+  if(invAnalysis.isInversion===null && score>72){ score=72; _g.push({label:'逆温数据缺失封顶', mult:1, note:'850/700hPa 层数据缺失，中性假设不支撑高分，封顶72'}); }
   r.inversion = invAnalysis; // 挂载到行对象上，供页面展示"逆温/温湿差"判定细节
   r._gates = _g;             // 门控明细（诚实面板数据源）
   return score;
@@ -3828,7 +4045,24 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
 
   // ══ 1. Cloud Score (50%)：高云权重 > 中云权重 ══
   var ch=r.cHigh||0, cm=r.cMid||0, cl=r.cLow||0;
-  var highScore = ch<10?20 : ch<20?50 : ch<=30?80 : ch<=60?100 : ch<=80?80 : 40;
+  // ── 2026-07 PredLog 校准修复：cHigh 80-100% 不再重罚 ──
+  // 数据证据：温带反馈里 cHigh≥90 且实拍 good 的样本至少 5 条（预测 13/47/56/57/59 分），
+  // 其中泸沽湖 7-04（cHigh=100,cLow=0,vis=24km）只给 13 分实拍大烧——旧曲线 ch>80→40 是主漏报源。
+  // 物理：Open-Meteo 的 cloudcover_high 是【覆盖度】不是【光学厚度】，GFS/EC 对薄卷层云
+  // 也报 100% 覆盖，而"满天薄高云"恰是经典大烧画布。厚云系统(卷层→高层云增厚)的真正
+  // 风险由 midScore(cm 高时重罚)与 AOD/地平线否决分担，这里只做温和衰减：
+  //   60-80% → 100→85（可能开始增厚），80-100% → 85→70（覆盖满格但厚薄未知，不武断重罚）
+  var highScore = ch<10?20 : ch<20?50 : ch<=30?80 : ch<=60?100 : ch<=80?(100-(ch-60)/20*15) : (85-(ch-80)/20*15);
+  // ── 直接辐射透光率判别（runGlow 逐日挂载 r.hiTrans；首页/日历/共识等单点路径为 null → 完全中性）──
+  // 上面的缓降曲线是"厚薄未知"时的折中；透光率给出物理证据后可以判得更准：
+  //   透光率 ≥0.45 且低云不封路 → 薄云确认，满天卷云恰是顶级画布，highScore 提到 92；
+  //   透光率 <0.12 → 厚云确认，直射光穿不透、画布点不亮，highScore 压到 50 以下。
+  //   中间区间（0.12-0.45）厚薄证据不足 → 维持缓降曲线，不妄动。
+  var hiTransHit=null;
+  if(r.hiTrans!=null && ch>70){
+    if(r.hiTrans>=0.45 && cl<35){ highScore=Math.max(highScore,92); hiTransHit='thin'; }
+    else if(r.hiTrans<0.12){ highScore=Math.min(highScore,50); hiTransHit='thick'; }
+  }
   var midScore  = cm<10?30 : cm<=35?100 : cm<=60?70 : cm<=80?40 : 10;
   var lowScore  = cl<=20?100 : cl<=40?70 : cl<=60?30 : 0;
   // ── 修复：低云双重惩罚 ──
@@ -3939,6 +4173,7 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
   // ── 门控明细（🔬评分解释面板"诚实化"数据源）──
   // 每个真实作用于分数的乘法门控/压缩都记录一行，面板直接渲染，与评分永不失真。
   var gates=[{label:'画布门控', mult:canvasGate, note:'有效画布(高云+0.6×中云)='+Math.round(canvas)+'%'}];
+  if(hiTransHit) gates.push({label:'高云厚薄判别', mult:1, note:'直射透光率 '+r.hiTrans.toFixed(2)+(hiTransHit==='thin'?'：薄卷云确认，画布确权(组件内提至92)':'：厚云确认，直射穿不透(组件内压至≤50)')});
 
   // ── AOD 气溶胶消光门控（详见 glowAodGate 注释）──
   // 与画布门控是两个独立的物理机制：画布=有没有云可染，AOD=光能不能穿透大气去染。
@@ -3988,7 +4223,10 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
     var _preTrop=finalScore;
     if(finalScore>60) finalScore = Math.round(60 + (finalScore-60)*tropComp);
     if(burstIndex>60) burstIndex = Math.round(60 + (burstIndex-60)*tropComp);
-    var convSig = (cape>=1800?0.15:0) + ((r.rh!=null && r.rh>=90 && cm>=40)?0.10:0);
+    // 2026-07 校准：KL 7-07 案例（cHigh=100,cMid=35,rh=93,precip=0.2 → 70分 bad）——
+    // cMid 差 5% 没触发、precip 0.2 又低于 0.5 硬封顶，双双漏网。中云阈值降到 30，
+    // 并新增"已有弱降水"项：热带傍晚 0.1-0.5mm/h 的毛毛雨正是对流云系铺开的直接证据。
+    var convSig = (cape>=1800?0.15:0) + ((r.rh!=null && r.rh>=90 && cm>=30)?0.10:0) + ((r.precip!=null && r.precip>0.1)?0.10:0);
     if(convSig>0){
       var convMult = 1 - tropical*convSig;
       finalScore = Math.round(finalScore*convMult);
@@ -4002,6 +4240,7 @@ function computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat){
     cloud: Math.round(cloudScore), sun: Math.round(sunScore),
     atmosphere: Math.round(atmosphereScore), storm: Math.round(stormScore),
     elev: elev, az: r.sol?r.sol.az:null, tropical: tropical, inWin: true,
+    hiTrans: (r.hiTrans!=null?r.hiTrans:null), hiTransHit: hiTransHit,
     horizonVeto: horizonVeto,
     aod: (r.aod!=null?r.aod:null), aodGate: aodG,   // 供报告展示"通透度打折"因果
     gates: gates                                     // 门控明细（诚实面板）
@@ -4018,8 +4257,11 @@ function calcGlow(r, minFromSun, isSunrise, prevRainBonus, lat){
 // A 以正北为 0 从北向东量起；日落方位 = 360−A。南北半球由 cosA 符号自然处理。
 // 用途：确定"光路方向"——沿该方位 50/150km 采样低云，判断日出/日落光束能否穿进来。
 // ══════════════════════════════════════════════════════════════════════
-function sunEventAzimuths(lat){
-  var nDays = (new Date() - new Date(new Date().getFullYear(),0,0))/86400000;
+function sunEventAzimuths(lat, dateOpt){
+  // dateOpt：可选。7 天预报的扇区采样几何只请求一次，传"预报窗口中点(+3天)"
+  // 可把整周的赤纬偏差从最大 ~3° 降到 ~1.5°；不传保持原行为（当天）。
+  var ref = dateOpt || new Date();
+  var nDays = (ref - new Date(ref.getFullYear(),0,0))/86400000;
   var dec = 23.44 * Math.sin((360/365)*(nDays-81)*Math.PI/180);
   var cosA = -Math.sin(dec*Math.PI/180) / Math.cos(lat*Math.PI/180);
   cosA = Math.max(-1, Math.min(1, cosA));
@@ -4203,6 +4445,19 @@ function starLpGate(lp){
   if(lp<=8) return 0.12;
   return 0.05;
 }
+// ── 星空 AOD 大气透明度门控（CAMS 550nm 柱 AOD，复用火烧云的数据管道）──
+// 物理：银河是极低表面亮度的弥散目标，气溶胶既消光又散射城市光害（提高天空背景亮度），
+// 对银河对比度是"双重打击"——AOD 对星空的杀伤比对火烧云更直接。
+// 首版曲线刻意保守（宁可漏罚，攒 PredLog 样本后收紧）；aod==null 中性 1.0 绝不因缺数据罚分。
+function starAodGate(aod){
+  if(aod==null || isNaN(aod)) return 1.0;
+  if(aod<=0.15) return 1.0;                          // 高原/雨后级通透：银河尘埃带清晰
+  if(aod<=0.40) return 1.0-(aod-0.15)/0.25*0.10;     // →0.90 轻微雾感
+  if(aod<=0.80) return 0.90-(aod-0.40)/0.40*0.25;    // →0.65 银河明显发灰
+  if(aod<=1.50) return 0.65-(aod-0.80)/0.70*0.25;    // →0.40 仅亮星可见
+  return 0.35;                                       // 重霾/沙尘：到底不归零
+}
+
 // 云况得分（0..1）：与精版口径一致——低/中云幂函数(凸)放大小云量影响，高云轻惩罚。
 // 优先用分层云量(cLow/cMid/cHigh)，缺失时回退总云量近似拆分，保证两版结果可比。
 function starCloudScore01(r){
@@ -4211,7 +4466,9 @@ function starCloudScore01(r){
   var cHigh= r.cHigh!=null? r.cHigh: (r.cloud!=null?r.cloud*0.3:0);
   var lowMidRaw = Math.max(cLow, cMid)/100;
   var lowMidPenalty = Math.pow(lowMidRaw, 0.45)*0.6; // 与精版一致
-  var highPenalty = (cHigh/100)*0.2;
+  // 高云惩罚：线性 0.2 之外，>70% 追加非线性项——满天卷层云会把银河"雾化"成朦胧光带，
+  // 100% 高云有效遮挡 0.55（云况分 ~45），不再被旧上限 0.2 误判为"接近完美"。与精版同口径。
+  var highPenalty = (cHigh/100)*0.2 + (cHigh>70 ? (cHigh-70)/30*0.35 : 0);
   var blockage = Math.min(1, lowMidPenalty + highPenalty);
   var sc = 1 - blockage;
   if(cLow>55 || cMid>55) sc = Math.min(sc, 0.08); // 低/中云单层>55% 一票否决
@@ -4233,8 +4490,10 @@ function calcStar(r, moonPh, lp, sunAlt){
   // 云况（与精版同口径：低/中云幂函数 + 高云轻惩罚）
   var cloudSc = starCloudScore01(r);
 
-  // 月相（月亮亮度影响）—— 简版无逐时月出月落，按月面亮度整体折算
-  var ill=moonIll(moonPh);
+  // 月相（月亮亮度影响）：r.moonUp 可用时（runStar 已逐时算月球真实地平高度）按"月亮
+  // 是否在地平线上"精确避让——月亮在地平线下时无论月相多亮都无干扰（与精版口径一致，
+  // 修复简版"满月夜月落后仍被扣分"的系统性低估）。r.moonUp 缺失时回退旧的整体折算。
+  var ill = (r.moonUp===false) ? 0 : moonIll(moonPh);
   var moonDamp;
   if(ill<=5) moonDamp=1.0;
   else if(ill<=20) moonDamp=0.85;
@@ -4249,6 +4508,7 @@ function calcStar(r, moonPh, lp, sunAlt){
   transparency = Math.max(0.1, transparency);
   var visKm = r.vis!=null ? r.vis/1000 : null;
   if(visKm!=null && visKm<CONFIG.star.visVetoKm) transparency = Math.min(transparency, 0.15); // 能见度否决
+  transparency *= starAodGate(r.aod!=null?r.aod:null); // AOD 气溶胶透明度门控（缺数据中性 1.0）
 
   // 风速（长曝稳定性）
   var windPenalty = (r.wind!=null && r.wind>CONFIG.star.windPenaltyThresh) ? Math.min(0.3,(r.wind-CONFIG.star.windPenaltyThresh)/40) : 0;
@@ -4802,7 +5062,7 @@ function runCloud(){
   var _tok=ModuleRace.begin('cloud');   // 竞态守卫：记录本次请求序号
   showLoad('获取云海气象数据…');
   cachedFetch('https://api.open-meteo.com/v1/forecast?latitude='+cST.lat+'&longitude='+cST.lon
-    +'&hourly=temperature_2m,relativehumidity_2m,cloudcover,cloudcover_low,cloudcover_mid,cloudcover_high,precipitation,windspeed_10m,windgusts_10m,weathercode,dewpoint_2m,surface_pressure,temperature_850hPa,relativehumidity_850hPa,windspeed_850hPa,temperature_700hPa,relativehumidity_700hPa,temperature_500hPa,relativehumidity_500hPa,freezinglevel_height'
+    +'&hourly=temperature_2m,relativehumidity_2m,cloudcover,cloudcover_low,cloudcover_mid,cloudcover_high,precipitation,windspeed_10m,windgusts_10m,weathercode,dewpoint_2m,visibility,surface_pressure,temperature_850hPa,relativehumidity_850hPa,windspeed_850hPa,temperature_700hPa,relativehumidity_700hPa,temperature_500hPa,relativehumidity_500hPa,freezinglevel_height'
     +'&daily=sunrise,sunset&models='+cST.model+'&timezone=auto&forecast_days=7&past_days=1', {model:cST.model})
     .then(function(data){
       if(!ModuleRace.canRender('cloud',_tok)){ hideLoad(); return; } // 已切页或有更新请求 → 丢弃旧结果
@@ -4814,6 +5074,7 @@ function runCloud(){
           cLow:h.cloudcover_low[i]||0,cMid:h.cloudcover_mid[i]||0,cHigh:h.cloudcover_high[i]||0,
           precip:h.precipitation[i],wind:h.windspeed_10m[i],gust:h.windgusts_10m?h.windgusts_10m[i]:null,
           wc:h.weathercode[i],dew:h.dewpoint_2m?h.dewpoint_2m[i]:(h.temperature_2m[i]-4),
+          vis:h.visibility?h.visibility[i]:null,
           sp:h.surface_pressure?h.surface_pressure[i]:null,
           t850:h.temperature_850hPa?h.temperature_850hPa[i]:null,
           rh850:h.relativehumidity_850hPa?h.relativehumidity_850hPa[i]:null,
@@ -5018,7 +5279,7 @@ function runGlow(){
   // ══════════════════════════════════════════════════════════════════
   var lat=gST.lat, lon=gST.lon;
   // 日出/日落方位：共享工具 sunEventAzimuths（与日照金山扇区采样同一实现）
-  var _az=sunEventAzimuths(lat);
+  var _az=sunEventAzimuths(lat, new Date(Date.now()+3*86400000)); // 预报窗口中点(+3天)
   var azSR=_az.sr, azSS=_az.ss;
   // 4 个扇区采样点（近 50km / 远 150km）
   var p1=destPoint(lat,lon,azSR,50), p2=destPoint(lat,lon,azSR,150);
@@ -5038,7 +5299,7 @@ function runGlow(){
 
   Promise.all([
     cachedFetch('https://api.open-meteo.com/v1/forecast?latitude='+lats+'&longitude='+lons
-    +'&hourly=temperature_2m,relativehumidity_2m,cloudcover,cloudcover_low,cloudcover_mid,cloudcover_high,precipitation,windspeed_10m,weathercode,dewpoint_2m,visibility,cape'
+    +'&hourly=temperature_2m,relativehumidity_2m,cloudcover,cloudcover_low,cloudcover_mid,cloudcover_high,precipitation,windspeed_10m,weathercode,dewpoint_2m,visibility,cape,direct_radiation'
     +'&daily=sunrise,sunset&models='+gST.model+'&timezone=auto&forecast_days=7', {model:gST.model}),
     aodPromise
   ])
@@ -5066,6 +5327,41 @@ function runGlow(){
       gST.utcOff=utcOff;
       var sunEv=buildSunEv(main.daily);
       var precArr=main.hourly.precipitation||[];
+
+      // ── 高云"厚/薄"判别信号：直接辐射透光率 ──
+      // 物理：cloudcover_high 只给【覆盖度】不给【光学厚度】，而 cHigh 满格时
+      // "薄卷云满天大烧 vs 厚高层云闷死"天壤之别（2026-07 PredLog 已实证该盲区）。
+      // direct_radiation(水平面直接辐射)与晴空理论值之比 = 云系透光率，是模型输出里
+      // 唯一直接携带"厚薄"信息的量：薄卷云透光率常 >0.5，厚高层云/雨层云 <0.15。
+      // 采样窗口取"日落前 1-3 小时 / 日出后 1-3 小时、太阳仰角对应晴空基准 ≥60W/m²"——
+      // 该时段光线已斜穿即将参与霞光的同一片云系，且远离晨昏辐射归零区，信噪比最好。
+      // （日出侧用"日出后"的模型预报值：预报模式下同一云系的厚薄由模型自洽给出，
+      //   不存在实时观测的因果倒置问题。）
+      var drArr = main.hourly.direct_radiation || null;
+      function clearSkyDirectH(altDeg){ // 晴空水平面直接辐射(W/m²)：Kasten 简化 DNI≈1090·e^(−0.14·AM)
+        if(altDeg<=3) return null;
+        var sinA=Math.sin(altDeg*Math.PI/180);
+        return 1090*Math.exp(-0.14/sinA)*sinA;
+      }
+      var dayTrans = {}; // dayKey → {sr:透光率|null, ss:透光率|null}，无辐射数据时保持空 → 全中性
+      if(drArr){
+        var transAcc = {};
+        main.hourly.time.forEach(function(ti,i){
+          var dayKey=ti.split('T')[0], ev=sunEv[dayKey]; if(!ev) return;
+          var dr=drArr[i]; if(dr==null) return;
+          var alt=solarPos(trueUtcDate(ti,utcOff),gST.lat,gST.lon).alt;
+          var cs=clearSkyDirectH(alt); if(cs==null || cs<60) return; // 基准太小时比值噪声大，弃用
+          var tr=Math.max(0,Math.min(1.2, dr/cs));
+          var dtT=new Date(ti);
+          if(!transAcc[dayKey]) transAcc[dayKey]={srS:0,srN:0,ssS:0,ssN:0};
+          if(ev.sr){ var _mSR=(dtT-new Date(ev.sr))/60000; if(_mSR>=60&&_mSR<=180){transAcc[dayKey].srS+=tr;transAcc[dayKey].srN++;} }
+          if(ev.ss){ var _mSS=(dtT-new Date(ev.ss))/60000; if(_mSS>=-180&&_mSS<=-60){transAcc[dayKey].ssS+=tr;transAcc[dayKey].ssN++;} }
+        });
+        Object.keys(transAcc).forEach(function(k){
+          var a=transAcc[k];
+          dayTrans[k]={sr:(a.srN?Math.round(a.srS/a.srN*100)/100:null), ss:(a.ssN?Math.round(a.ssS/a.ssN*100)/100:null)};
+        });
+      }
 
       // 扇区代理云量:对每个小时,取扇区两点的云量加权(近点50km 0.45 + 远点150km 0.55),
       // 远点(150km)更接近日出/日落时太阳光线掠过的真实地平线切线,对"光源进不进得来"更关键,
@@ -5114,12 +5410,14 @@ function runGlow(){
         // 调用时把扇区代理作为 cLow/cHigh 替换；cHighMain 保留主点原值供
         // computeGlowComponents 计算"扇区−主点"方向性差值（仅扇区数据实际存在时设置，
         // 扇区请求失败时为 null → 走本地代理回退，行为与旧版一致）。
-        var rSR = Object.assign({}, r, {cLow:r.cLowSR, cHigh:r.cHighSR, cHighMain:(sectSRHigh!=null?r.cHigh:null)});
-        var rSS = Object.assign({}, r, {cLow:r.cLowSS, cHigh:r.cHighSS, cHighMain:(sectSSHigh!=null?r.cHigh:null)});
+        var _dT = dayTrans[dayKey]||{};
+        var rSR = Object.assign({}, r, {cLow:r.cLowSR, cHigh:r.cHighSR, cHighMain:(sectSRHigh!=null?r.cHigh:null), hiTrans:(_dT.sr!=null?_dT.sr:null)});
+        var rSS = Object.assign({}, r, {cLow:r.cLowSS, cHigh:r.cHighSS, cHighMain:(sectSSHigh!=null?r.cHigh:null), hiTrans:(_dT.ss!=null?_dT.ss:null)});
         r.srC=mSR!=null?computeGlowComponents(rSR,mSR,true,prevRain,gST.lat):{final:0,burst:0};
         r.ssC=mSS!=null?computeGlowComponents(rSS,mSS,false,prevRain,gST.lat):{final:0,burst:0};
         r.srSc=r.srC.final;r.ssSc=r.ssC.final;
         r.gsc=Math.max(r.srSc,r.ssSc);
+        r.hiTrans=(r.srSc>=r.ssSc ? (r.srC&&r.srC.hiTrans!=null?r.srC.hiTrans:null) : (r.ssC&&r.ssC.hiTrans!=null?r.ssC.hiTrans:null)); // 主导事件的透光率 → 反馈meta
         r.isSR = mSR!=null && mSR>=-50 && mSR<=35;
         r.isSS = mSS!=null && mSS>=-35 && mSS<=55;
         r.glowType=r.isSR&&r.isSS?(r.srSc>=r.ssSc?'🌅朝霞':'🌇晚霞'):r.isSR?'🌅朝霞':r.isSS?'🌇晚霞':'—';
@@ -5202,7 +5500,7 @@ function renderGlow(){
       +'新模型 <b style="color:#a78bfa;">'+fm.score+'</b> vs 旧 <b style="color:#f5c842;">'+legacyBest+'</b>'
       +' · 分差 <b style="color:'+(diff>=25?'#ef4444':diff>=12?'#f59e0b':'#4ecdc4')+';">'+diff+'</b>'
       +(diff>=25?' <span style="font-size:9px;">(分歧大，值得实拍对照哪个更准)</span>':'')
-      +'<br><span style="font-size:9px;color:#5a7a9a;">特征: 画布'+Math.round(fm.features.cloud*100)+' 太阳'+Math.round(fm.features.sun*100)+' 通透'+Math.round(fm.features.air*100)+' 水汽'+Math.round(fm.features.moist*100)+' 地平'+Math.round(fm.features.horizon*100)+'</span>'
+      +'<br><span style="font-size:9px;color:#5a7a9a;">特征: 画布'+Math.round(fm.features.canvas*100)+' 太阳门'+Math.round(fm.features.sun*100)+' 通透'+Math.round(fm.features.air*100)+' 水汽'+Math.round(fm.features.moist*100)+' 低云门'+Math.round(fm.features.localLow*100)+' 光路门'+Math.round(fm.features.beam*100)+'</span>'
       +'</div>';
   }
   var switcher='<div class="czrow" style="margin-bottom:8px;">'
@@ -5469,7 +5767,7 @@ function runAlps(){
   // 【山峰与太阳之间光路上】的低云，不是山峰头顶那一格。沿日出/日落方位各采 50/150km
   // 两点（远点权重高——更接近光线掠过的近地空域），只取 cloudcover_low（轻请求）。
   // 扇区请求失败/超时 → null → calcAlps 光路门控中性，主流程不受影响。
-  var _azA=sunEventAzimuths(aST.lat);
+  var _azA=sunEventAzimuths(aST.lat, new Date(Date.now()+3*86400000)); // 预报窗口中点(+3天)
   var q1=destPoint(aST.lat,aST.lon,_azA.sr,50), q2=destPoint(aST.lat,aST.lon,_azA.sr,150);
   var q3=destPoint(aST.lat,aST.lon,_azA.ss,50), q4=destPoint(aST.lat,aST.lon,_azA.ss,150);
   var sectLats=[q1.lat,q2.lat,q3.lat,q4.lat].map(function(x){return x.toFixed(4);}).join(',');
@@ -6036,12 +6334,34 @@ function runStar(){
   var lp=parseInt(document.getElementById('sLP').value)||4;
   var _tok=ModuleRace.begin('star');   // 竞态守卫
   showLoad('获取星空气象数据…');
-  cachedFetch('https://api.open-meteo.com/v1/forecast?latitude='+sST.lat+'&longitude='+sST.lon
+  // ── AOD 气溶胶（CAMS）：与火烧云模块同一管道并行请求 ──
+  // 银河对气溶胶极敏感（消光+散射光害双重打击）；失败/超时静默回退 null → 中性 1.0。
+  var aodPromiseS = withTimeout(
+    cachedFetch('https://air-quality-api.open-meteo.com/v1/air-quality?latitude='+sST.lat.toFixed(4)
+      +'&longitude='+sST.lon.toFixed(4)+'&hourly=aerosol_optical_depth&timezone=auto&forecast_days=7'),
+    8000
+  ).catch(function(){ return null; });
+  Promise.all([
+    cachedFetch('https://api.open-meteo.com/v1/forecast?latitude='+sST.lat+'&longitude='+sST.lon
     +'&hourly=temperature_2m,relativehumidity_2m,cloudcover,cloudcover_low,cloudcover_mid,cloudcover_high,precipitation,windspeed_10m,weathercode,dewpoint_2m,visibility'
-    +'&daily=sunrise,sunset&models='+sST.model+'&timezone=auto&forecast_days=7', {model:sST.model})
-    .then(function(data){
+    +'&daily=sunrise,sunset&models='+sST.model+'&timezone=auto&forecast_days=7', {model:sST.model}),
+    aodPromiseS
+  ])
+    .then(function(bundleS){
+      var data=bundleS[0], aodDataS=bundleS[1];
       if(!ModuleRace.canRender('star',_tok)){ hideLoad(); return; } // 已切页/有新请求 → 丢弃
       var h=data.hourly, utcOff=data.utc_offset_seconds||0;
+      // AOD 逐时索引：两个 API 同为 timezone=auto 的本地逐时串，直接按时间字符串对齐
+      var aodMapS={};
+      try{
+        if(aodDataS && aodDataS.hourly && aodDataS.hourly.time && aodDataS.hourly.aerosol_optical_depth){
+          aodDataS.hourly.time.forEach(function(t,i){
+            var v=aodDataS.hourly.aerosol_optical_depth[i];
+            if(v!=null && !isNaN(v)) aodMapS[t]=v;
+          });
+        }
+      }catch(e){}
+      data._aodMap = aodMapS; // 挂到 data 上，供 getPreciseStarrySkyAnalysis 逐时读取
       var rows=h.time.map(function(ti,i){
         var dt=new Date(ti),mp=moonPhase(dt);
         var r={time:ti,temp:h.temperature_2m[i],rh:h.relativehumidity_2m[i],cloud:h.cloudcover[i],
@@ -6049,21 +6369,26 @@ function runStar(){
           vis:h.visibility?h.visibility[i]:null,
           precip:h.precipitation[i],wind:h.windspeed_10m[i],wc:h.weathercode[i],
           dew:h.dewpoint_2m?h.dewpoint_2m[i]:(h.temperature_2m[i]-4),moonPh:mp,moonIllum:moonIll(mp)};
+        r.aod = (aodMapS[ti]!=null) ? aodMapS[ti] : null; // 逐时 AOD（CAMS 5天外自然为 null → 中性）
         // 真实UTC时刻 → 算太阳高度，供暗夜门控（天黑没黑）
         var utc=trueUtcDate(ti,utcOff);
         r.sunAlt=solarPos(utc,sST.lat,sST.lon).alt;
-        r.starScore=calcStar(r,mp,lp,r.sunAlt);
         // ══ 银河核心（Sgr A*）最佳拍摄窗口判定 ══
         // 用真实UTC时刻（而非裸本地时间）算地平坐标，否则跨时区会偏移；moonAltitude 直接算月球
         // 当时的真实地平高度角（而不是用"月出/月落表"去匹配某个夜晚区间），更精确也更直接。
+        // ── 修复：moonAlt/moonUp 必须先于 calcStar 计算——简版评分现在用 r.moonUp 做
+        //   逐时月光避让，旧顺序（先评分后赋值）会让避让永远读到 undefined 走回退路径。──
         var gc=galacticCorePos(utc,sST.lat,sST.lon);
         r.galAlt=gc.alt; r.galAz=gc.az;
         r.moonAlt=moonAltitude(utc,sST.lat,sST.lon);
         r.moonUp=r.moonAlt>0;
+        r.starScore=calcStar(r,mp,lp,r.sunAlt);
         // 三个硬条件同时成立才算"最佳拍摄期"：银河核心仰角>15°（太低会被地平线雾霾/建筑遮挡，
         // 且大气折射让低空星体显著变暗）+ 无月光干扰（月亮在地平线以下）+ 基本无云（取与calcStar
         // 一致的"良好"档位阈值cloud<=20%，云层会直接挡住银河，不是程度问题而是有无问题）
-        r.galWindow = r.galAlt>15 && !r.moonUp && r.cloud<=20 && r.sunAlt<=-12;
+        // 云条件改为分层判定（与本轮"覆盖度≠遮挡度"口径统一）：致命的是低/中云；
+        // 高云≤35% 的薄卷云仍可出片（旧的总云量≤20% 会把"低0/中0/高30"的可拍夜误杀）。
+        r.galWindow = r.galAlt>15 && !r.moonUp && r.cLow<=15 && r.cMid<=15 && r.cHigh<=35 && r.sunAlt<=-12;
         return r;
       });
 
@@ -6173,7 +6498,7 @@ function renderStar(rows,daily,lp,nightAnalyses){
         var bestH=null;
         for(var hi=0;hi<hb.length;hi++){ if(!bestH||(hb[hi].score||0)>(bestH.score||0)) bestH=hb[hi]; }
         var starMeta = bestH ? {cLow:bestH.cLow,cMid:bestH.cMid,cHigh:bestH.cHigh,rh:bestH.rh,wind:bestH.wind,
-          vis:(bestH.vis!=null?bestH.vis*1000:null),precip:bestH.precip} : null; // vis 在 breakdown 里是 km，转回 m 以统一
+          vis:(bestH.vis!=null?bestH.vis*1000:null),precip:bestH.precip,aod:(bestH.aod!=null?bestH.aod:null)} : null; // vis 在 breakdown 里是 km，转回 m 以统一
         return feedbackButtonHTML('star', sST.lat, sST.lon, dayKey, a.score, starMeta);
       })()
       +'</div>';
@@ -6181,16 +6506,9 @@ function renderStar(rows,daily,lp,nightAnalyses){
 
   var dayMap={};rows.forEach(function(r){var d=r.time.split('T')[0];if(!dayMap[d])dayMap[d]=[];dayMap[d].push(r);});
 
-  // 每日最佳分卡
-  var dgH='<div class="dgrid">';
-  Object.keys(dayMap).forEach(function(day){
-    var rs=dayMap[day],night=rs.filter(function(r){var h2=new Date(r.time).getHours();return h2>=21||h2<=4;});
-    var best=night.length?Math.max.apply(null,night.map(function(r){return r.starScore;})):0;
-    var dt=new Date(day+'T12:00:00'),label=(dt.getMonth()+1)+'/'+(dt.getDate());
-    var c=best>=70?'#a78bfa':best>=50?'#6366f1':best>=30?'#3b82f6':'#3a5a7a';
-    dgH+='<div class="dcell" style="background:'+c+'09;border-color:'+c+'20;"><div style="font-size:9.5px;color:#3a5a7a;">'+label+'</div><div style="font-family:monospace;font-size:18px;font-weight:700;color:'+c+';">'+best+'</div><div style="font-size:10px;margin-top:2px;">'+(best>=70?'🌟':best>=50?'⭐':'—')+'</div></div>';
-  });dgH+='</div>';
-
+  // 每日评分页签已按用户要求移除（2026-07-10）：简版逐小时 calcStar 的"每天21-04点最高分"
+  // 与专业分析报告（精版整夜分析）口径不同、数值不一致，保留两套并列展示只会造成困惑，
+  // 专业分析报告卡已按夜给出综合分，每日网格属重复信息。
   SCALES.s=1;
   var svgH=buildChart(rows,function(r){return r.starScore;},1,daily,'star');
 
@@ -6223,7 +6541,7 @@ function renderStar(rows,daily,lp,nightAnalyses){
       +'<td style="font-size:10px;">'+skyDarkCell(r.sunAlt)+'</td>'
       +'<td>'+wctFull(r.wc)+'</td>'
       +'<td style="font-family:monospace;">'+(r.temp!=null?r.temp.toFixed(1):'—')+'°</td>'
-      +'<td>'+r.cloud+'%</td><td>'+r.rh+'%</td>'
+      +'<td style="font-family:monospace;">'+r.cloud+'%<div style="font-size:8.5px;color:#5a7a9a;">'+Math.round(r.cLow)+'/'+Math.round(r.cMid)+'/'+Math.round(r.cHigh)+'</div></td><td>'+r.rh+'%</td>'
       +'<td>'+(r.wind!=null?r.wind.toFixed(1):'—')+'</td>'
       +'<td>'+moonEmo(r.moonPh)+' '+r.moonIllum+'%</td>'
       +'<td style="font-family:monospace;font-size:10.5px;">'+galCell+'</td>'
@@ -6242,15 +6560,14 @@ function renderStar(rows,daily,lp,nightAnalyses){
     disclaimer
     +'<div id="sConsensus" class="card" style="padding:9px 12px;background:rgba(167,139,250,0.04);border-color:rgba(167,139,250,0.18);"><div style="font-size:11px;color:#a78bfa;font-weight:600;margin-bottom:5px;">📡 模型共识指数</div><div id="sConsensusBody" style="font-size:10px;color:#5a7a9a;">⏳ 正在对比 GFS / ECMWF / ICON…</div></div>'
     +worthGoingCardHTML(sBestScore, sST.lat, sST.lon)
-    +'<div class="tabs"><button class="tab on" id="st0">📝 专业分析报告</button><button class="tab" id="st1">🌙 月相&光污染</button><button class="tab" id="st2">📊 每日评分</button><button class="tab" id="st3">📈 趋势图</button><button class="tab" id="st4">📋 夜间报表</button></div>'
+    +'<div class="tabs"><button class="tab on" id="st0">📝 专业分析报告</button><button class="tab" id="st1">🌙 月相&光污染</button><button class="tab" id="st3">📈 趋势图</button><button class="tab" id="st4">📋 夜间报表</button></div>'
     +'<div id="stR">'+reportH+'</div>'
     +'<div id="stI" style="display:none;">'+infoH+'</div>'
-    +'<div id="stD" style="display:none;" class="card"><h3>7天夜间最佳星空评分</h3><div class="csub">取每天21:00-04:00最高分</div>'+dgH+'</div>'
-    +'<div id="stC" class="card" style="display:none;"><h3>星空评分趋势</h3><div class="csub">紫线=评分 · 灰柱=云量</div>'
+        +'<div id="stC" class="card" style="display:none;"><h3>星空评分趋势</h3><div class="csub">紫线=评分 · 灰柱=云量</div>'
     +chartWrap('s','star',rows,function(r){return r.starScore;},daily,'sCI','sCSc','sCS')+'</div>'
-    +'<div id="stT" class="card" style="display:none;"><h3>夜间逐小时报表</h3><div class="csub">从当前时间起 · 当晚20:00至次日05:00为一夜（同一日期）· 🌌银河核心列：紫色高亮=仰角&gt;15°且无月无云的最佳拍摄期</div><div class="tblwrap"><table><thead><tr><th>日期</th><th>时间</th><th>天况</th><th>天气</th><th>℃</th><th>云量</th><th>湿度</th><th>风km/h</th><th>月相</th><th>银河核心</th><th>评分</th><th>建议</th></tr></thead><tbody>'+trH+'</tbody></table></div></div>';
+    +'<div id="stT" class="card" style="display:none;"><h3>夜间逐小时报表</h3><div class="csub">从当前时间起 · 当晚20:00至次日05:00为一夜（同一日期）· 云量列=总云量，小字为 低/中/高 分层（星空真正致命的是低/中云；总云量100%但低中云≈0时多为薄高云，仍可能可拍）· 数据模型：'+(sST.model||'gfs_seamless')+'（与 Windy 默认的 ECMWF 9km 存在模型/云层合成算法差异，数值不同属正常，可切换模型交叉验证）· 🌌银河核心列：紫色高亮=仰角&gt;15°且无月无云的最佳拍摄期</div><div class="tblwrap"><table><thead><tr><th>日期</th><th>时间</th><th>天况</th><th>天气</th><th>℃</th><th>云量<div style="font-size:8px;font-weight:400;">总·低/中/高</div></th><th>湿度</th><th>风km/h</th><th>月相</th><th>银河核心</th><th>评分</th><th>建议</th></tr></thead><tbody>'+trH+'</tbody></table></div></div>';
 
-  var sTabDefs=[{btn:'st0',panel:'stR'},{btn:'st1',panel:'stI'},{btn:'st2',panel:'stD'},{btn:'st3',panel:'stC'},{btn:'st4',panel:'stT'}];
+  var sTabDefs=[{btn:'st0',panel:'stR'},{btn:'st1',panel:'stI'},{btn:'st3',panel:'stC'},{btn:'st4',panel:'stT'}];
   bindTabs('sRes',sST,sTabDefs);
   applyTabState(sST,sTabDefs);
   initZoom('s','star',rows,function(r){return r.starScore;},daily,'sCI','sCSc','sCS');
