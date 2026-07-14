@@ -1200,7 +1200,8 @@ function feedbackButtonHTML(module, lat, lon, date, score, meta){
         var _t=(_r.grade?fbGradeText(module,_r.grade):null)||(_r.actual==='good'?'👍':'👎');
         return '<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.04);">'
           +'<span style="font-size:9.5px;color:#4ecdc4;">✓ 已记录：'+_t+'</span>'
-          +'<span style="font-size:9px;color:#3a5a7a;margin-left:6px;">（同一天同一地点只计一次）</span></div>';
+          +'<span style="font-size:9px;color:#3a5a7a;margin-left:6px;">（同一天同一地点只计一次）</span></div>'
+          +feedbackHitRateHTML(module, score);
       }
     }
   }catch(e){}
@@ -6520,10 +6521,15 @@ function renderStar(rows,daily,lp,nightAnalyses){
     return dt.getTime()>=nowTs-3600*1000;        // 从当前整点起（已过的小时不再显示）
   }).map(function(r){
     var dt=new Date(r.time),sc=r.starScore,h2=dt.getHours();
-    // 00:00–05:00 属于"前一晚"，日期归到傍晚那天，使一整夜显示为同一日期
-    var dDate=new Date(dt.getTime());
-    if(h2<=5) dDate=new Date(dt.getTime()-24*3600*1000);
-    var ds=pad2(dDate.getMonth()+1)+'-'+pad2(dDate.getDate()),ts=pad2(h2)+':00';
+    // ── 修复（2026-07-14 用户反馈）：旧版把 00:00–05:00 的日期硬改成前一天来实现
+    // "整夜同一日期"归组——归组意图对，但日期列显示假日期会被读成数据错误。
+    // 现在日期列永远显示【真实日历日期】，凌晨行(00-05时)用小字标注所属的前一夜。──
+    var ds=pad2(dt.getMonth()+1)+'-'+pad2(dt.getDate()),ts=pad2(h2)+':00';
+    var nightTag='';
+    if(h2<=5){
+      var pv=new Date(dt.getTime()-24*3600*1000);
+      nightTag='<div style="font-size:8px;color:#5a7a9a;white-space:nowrap;">凌晨·属'+pad2(pv.getMonth()+1)+'-'+pad2(pv.getDate())+'夜</div>';
+    }
     var c=sc>=70?'#a78bfa':sc>=50?'#6366f1':sc>=30?'#3b82f6':'#3a5a7a';
     // 银河核心列：仰角>15°且无月光无云 → 高亮"最佳拍摄期"；仰角>15°但被月光/云挡住 → 显示原因；
     // 仰角<=15° → 太低（地平线附近大气消光严重，且很可能被地形/建筑遮挡），显示为暗色
@@ -6536,7 +6542,7 @@ function renderStar(rows,daily,lp,nightAnalyses){
     } else {
       galCell='<span style="color:#2a4a5a;">'+r.galAlt.toFixed(0)+'°</span>';
     }
-    return'<tr class="'+(r.galWindow?'galwin':'')+'"><td style="color:#3a5a7a;font-family:monospace;">'+ds+'</td>'
+    return'<tr class="'+(r.galWindow?'galwin':'')+'"><td style="color:#3a5a7a;font-family:monospace;">'+ds+nightTag+'</td>'
       +'<td style="font-family:monospace;">'+ts+'</td>'
       +'<td style="font-size:10px;">'+skyDarkCell(r.sunAlt)+'</td>'
       +'<td>'+wctFull(r.wc)+'</td>'
@@ -6565,7 +6571,7 @@ function renderStar(rows,daily,lp,nightAnalyses){
     +'<div id="stI" style="display:none;">'+infoH+'</div>'
         +'<div id="stC" class="card" style="display:none;"><h3>星空评分趋势</h3><div class="csub">紫线=评分 · 灰柱=云量</div>'
     +chartWrap('s','star',rows,function(r){return r.starScore;},daily,'sCI','sCSc','sCS')+'</div>'
-    +'<div id="stT" class="card" style="display:none;"><h3>夜间逐小时报表</h3><div class="csub">从当前时间起 · 当晚20:00至次日05:00为一夜（同一日期）· 云量列=总云量，小字为 低/中/高 分层（星空真正致命的是低/中云；总云量100%但低中云≈0时多为薄高云，仍可能可拍）· 数据模型：'+(sST.model||'gfs_seamless')+'（与 Windy 默认的 ECMWF 9km 存在模型/云层合成算法差异，数值不同属正常，可切换模型交叉验证）· 🌌银河核心列：紫色高亮=仰角&gt;15°且无月无云的最佳拍摄期</div><div class="tblwrap"><table><thead><tr><th>日期</th><th>时间</th><th>天况</th><th>天气</th><th>℃</th><th>云量<div style="font-size:8px;font-weight:400;">总·低/中/高</div></th><th>湿度</th><th>风km/h</th><th>月相</th><th>银河核心</th><th>评分</th><th>建议</th></tr></thead><tbody>'+trH+'</tbody></table></div></div>';
+    +'<div id="stT" class="card" style="display:none;"><h3>夜间逐小时报表</h3><div class="csub">从当前时间起 · 当晚20:00至次日05:00为一夜；凌晨行(00-05时)显示真实日历日期并以小字标注所属前夜 · 云量列=总云量，小字为 低/中/高 分层（星空真正致命的是低/中云；总云量100%但低中云≈0时多为薄高云，仍可能可拍）· 数据模型：'+(sST.model||'gfs_seamless')+'（与 Windy 默认的 ECMWF 9km 存在模型/云层合成算法差异，数值不同属正常，可切换模型交叉验证）· 🌌银河核心列：紫色高亮=仰角&gt;15°且无月无云的最佳拍摄期</div><div class="tblwrap"><table><thead><tr><th>日期</th><th>时间</th><th>天况</th><th>天气</th><th>℃</th><th>云量<div style="font-size:8px;font-weight:400;">总·低/中/高</div></th><th>湿度</th><th>风km/h</th><th>月相</th><th>银河核心</th><th>评分</th><th>建议</th></tr></thead><tbody>'+trH+'</tbody></table></div></div>';
 
   var sTabDefs=[{btn:'st0',panel:'stR'},{btn:'st1',panel:'stI'},{btn:'st3',panel:'stC'},{btn:'st4',panel:'stT'}];
   bindTabs('sRes',sST,sTabDefs);
