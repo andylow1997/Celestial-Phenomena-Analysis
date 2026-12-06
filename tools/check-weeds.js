@@ -67,6 +67,17 @@ rule('unused-fn', () => {
   return out;
 });
 
+// 规则 4：模型共识等级只能由 consensusLevel 判定，别再写第二套 spread 阈值（曾因此在 spread=10 时显示"高"和"中"两种结果）。
+rule('second-consensus-threshold', () => {
+  const out = [];
+  lines.forEach((l, i) => {
+    if (/function\s+(?!consensusLevel\b)\w+\s*\(\s*spread\b/.test(l)) {
+      out.push([i + 1, '另一套共识阈值函数：请改用 consensusLevel(spread, n)，不要再写第二套']);
+    }
+  });
+  return out;
+});
+
 let failed = 0;
 for (const r of rules) {
   const found = r.fn();

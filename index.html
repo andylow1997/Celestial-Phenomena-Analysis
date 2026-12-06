@@ -2749,17 +2749,10 @@ function mcPickRowByTime(modelData, iso){
   }
   return null;
 }
-// 一致性等级：由极差 spread + 有效模型数 n 决定。
-function mcConsistencyLevel(spread, n){
-  if(n<2) return '单模型';
-  if(spread<10) return '高';
-  if(spread<=20) return '中';
-  return '低';
-}
 // 主引擎：rByModel = {gfs:r|null, ecmwf:r|null, icon:r|null}
 //   calcFn  = 现有评分函数（如 calcGlow）
 //   calcArgs= 该评分函数 r 之后的参数数组（如 [minFromSun,isSunrise,prevRainBonus,lat]）
-// 返回：{gfsScore,ecmwfScore,iconScore,averageScore,consistencyLevel,spread,basedOnN}
+// 返回：{gfsScore,ecmwfScore,iconScore,averageScore,spread,basedOnN}
 function modelCompareEngine(rByModel, calcFn, calcArgs){
   rByModel = rByModel || {};
   calcArgs = calcArgs || [];
@@ -2782,8 +2775,7 @@ function modelCompareEngine(rByModel, calcFn, calcArgs){
     gfsScore: gfsScore, ecmwfScore: ecmwfScore, iconScore: iconScore,
     averageScore: averageScore,
     spread: spread,
-    basedOnN: basedOnN,
-    consistencyLevel: mcConsistencyLevel(spread, basedOnN)
+    basedOnN: basedOnN
   };
 }
 
@@ -2796,8 +2788,7 @@ function modelCompareEngine(rByModel, calcFn, calcArgs){
 //   spread 11–20 → 模型共识中（可信度 中，黄）
 //   spread > 20  → 模型分歧大（可信度 低，红）
 //   有效模型 < 2 → 单模型（灰，无法判断共识）
-// 注意：阈值口径以本函数为准（≤10 含 10 为"高"），与用户规格一致；
-//       旧 mcConsistencyLevel 仅用于既有火烧云对比块，保留不动以免回归。
+// 注意：全站只有本函数判定共识等级（≤10 含 10 为"高"），不要在别处再写一套阈值。
 // ══════════════════════════════════════════════════════════════════════
 function consensusLevel(spread, n){
   if(n<2) return 'single';
