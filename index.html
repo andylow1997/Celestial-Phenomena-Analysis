@@ -491,6 +491,23 @@ function lsParse(key, dfltJson){
   catch(e){ try{ return JSON.parse(dfltJson); }catch(e2){ return null; } }
 }
 
+// 吞掉异常不等于看不见：失败只记一次到控制台（同一处同一原因不重复刷屏）。
+// 代码里不要再写空的 catch——用下面三个之一：
+//   safeScore(label, fn)        评分函数：失败按 0 分算
+//   tryLog(label, fn, fallback) 其他可以安全跳过的步骤
+//   logFailure(label, e)        已有 try/catch 块时，在 catch 里调用
+var _loggedFailures = {};
+function logFailure(label, e){
+  var k = label+':'+(e&&e.message);
+  if(_loggedFailures[k]) return;
+  _loggedFailures[k] = true;
+  if(typeof console!=='undefined') console.warn('['+label+'] 已跳过：', e);
+}
+function tryLog(label, fn, fallback){
+  try{ return fn(); }catch(e){ logFailure(label, e); return fallback; }
+}
+function safeScore(label, fn){ return tryLog(label, fn, 0)||0; }
+
 // ══ 通用小工具：HTML 转义 + 非阻塞 Toast（🔴安全修复 + 🟠体验统一）══
 // escHTML：所有拼入 innerHTML 的【外部来源字符串】（地名 / 搜索词 / Nominatim 字段 / 错误消息）
 // 必须过它。否则用户搜索 <img src=x onerror=…> 并加入常去地点后，会以存储型 HTML 注入的形式
@@ -538,11 +555,11 @@ function runStorageMigrations(){
   while(cur < STORAGE_VERSION){
     var fn = MIGRATIONS[cur];
     if(typeof fn === 'function'){
-      try{ fn(); }catch(e){ /* 单步迁移失败不阻断启动；坏数据后续按默认值兜底 */ }
+      tryLog('存储迁移 v'+cur, fn); // 单步迁移失败不阻断启动，坏数据后续按默认值兜底
     }
     cur++;
   }
-  try{ localStorage.setItem(STORAGE_VERSION_KEY, String(STORAGE_VERSION)); }catch(e){}
+  lsSet(STORAGE_VERSION_KEY, String(STORAGE_VERSION));
 }
 runStorageMigrations();
 // ══ 语言 ══
@@ -646,7 +663,7 @@ document.querySelectorAll('.ntab[data-page]').forEach(function(btn){
     var pageId=btn.getAttribute('data-page');
     document.getElementById(pageId).className='page on';
     CURRENT_PAGE=pageId;
-    if(pageId===PAGES.HOME){ try{ renderFbReview(); }catch(e){} } // 切回首页：检查待回填
+    if(pageId===PAGES.HOME){ tryLog('renderFbReview', renderFbReview); } // 切回首页：检查待回填
     // 切换后下一帧重绘对应地图
     setTimeout(function(){
       if(PAGE_MAPS[pageId]) PAGE_MAPS[pageId].draw();
@@ -1168,7 +1185,7 @@ function feedbackButtonHTML(module, lat, lon, date, score, meta){
           +feedbackHitRateHTML(module, score);
       }
     }
-  }catch(e){}
+  }catch(e){ logFailure('feedbackButtonHTML', e); }
   // 低分场景特别引导：预测"没戏"但实际出现了，正是最该收集的"假阴性"数据
   var prompt = score>=20 ? '实际如何?' : '预测偏低 — 实际如何?';
   // 把气象明细打包进 data-args，反馈时一并存档（vis 转 km，保留分层云量）
@@ -1258,13 +1275,13 @@ var PredLog = {
       var day=best.time.split('T')[0];
       var key=[module,lat.toFixed(3),lon.toFixed(3),day].join('|');
       var arr=this._load().filter(function(x){ return !(x.pending && x.key===key); }); // 重复分析→覆盖
-      var fs=null; try{ fs=fscoreFn?fscoreFn(best):null; }catch(e){}
+      var fs=tryLog('fscoreFn', function(){ return fscoreFn?fscoreFn(best):null; }, null);
       arr.push({pending:true, key:key, module:module, lat:lat, lon:lon, date:day,
         target:best.time, targetMs:trueUtcDate(best.time, utcOff).getTime(),
         predicted:Math.round(bestSc), fscore:(fs!=null&&!isNaN(fs))?Math.round(fs):null,
         actual:null, model:(typeof GLOBAL_MODEL!=='undefined'?GLOBAL_MODEL:null), ts:now});
       this._save(arr);
-    }catch(e){}
+    }catch(e){ logFailure('PredLog.recordBest', e); }
   },
   // 待回填：目标时刻已过、未回答、未被跳过、3 天内（过期自动放弃追问）
   dueReviews:function(){
@@ -2413,7 +2430,7 @@ function terrainFlush(){
   if(_terrainSaveTimer){ clearTimeout(_terrainSaveTimer); _terrainSaveTimer=null; }
   try{ localStorage.setItem(TERRAIN_LS_KEY, JSON.stringify(TERRAIN_MEM||{})); }catch(e){
     // 写入失败（多半是配额超限 QuotaExceededError）→ 立刻 LRU 清理后重试一次
-    try{ terrainLRUEvict(true); localStorage.setItem(TERRAIN_LS_KEY, JSON.stringify(TERRAIN_MEM||{})); }catch(e2){}
+    try{ terrainLRUEvict(true); localStorage.setItem(TERRAIN_LS_KEY, JSON.stringify(TERRAIN_MEM||{})); }catch(e2){ logFailure('terrainFlush', e2); }
   }
 }
 function terrainSave(){
@@ -2464,7 +2481,7 @@ function terrainLRUEvict(force){
       delete m[sorted[i].k]; removed++;
     }
   }
-  if(removed>0){ try{ localStorage.setItem(TERRAIN_LS_KEY, JSON.stringify(m)); }catch(e){} }
+  if(removed>0){ lsSet(TERRAIN_LS_KEY, JSON.stringify(m)); }
   return removed;
 }
 // 配额检查：任何地形请求前调用。超过 3MB 即触发 LRU。返回当前是否健康。
@@ -4772,7 +4789,7 @@ var CloudModule = ModuleRegistry.register(createModule({
     var hr = ctx.hour;
     if(!(hr>=4 && hr<=9)) return null;                 // 云海：清晨窗口
     var useElev = ctx.elev!=null ? ctx.elev : 1500;
-    var cs=0; try{ cs=calcCloud(r,useElev)||0; }catch(e){}
+    var cs=safeScore('calcCloud', function(){ return calcCloud(r,useElev); });
     if(cs<30) return null;
     return {module:'cloud', score:Math.round(cs), hour:ctx.iso, phase:'清晨', r:r};
   }
@@ -4836,7 +4853,7 @@ function runCloud(){
       var firstDay=h.time[0].split('T')[0];
       rows=rows.filter(function(r){return r.time.split('T')[0]!==firstDay;});
       hideLoad();renderCloud(rows,data.daily,elev);
-      try{ PredLog.recordBest('cloud',cST.lat,cST.lon,rows,function(r){return r.prob;},function(r){return FeatureModel.cloud(r,elev).score;},data.utc_offset_seconds||0); }catch(e){}
+      tryLog('PredLog.recordBest', function(){ PredLog.recordBest('cloud',cST.lat,cST.lon,rows,function(r){return r.prob;},function(r){return FeatureModel.cloud(r,elev).score;},data.utc_offset_seconds||0); });
       document.getElementById('cEmp').style.display='none';document.getElementById('cBNR').style.display='none';
     }).catch(function(e){hideLoad();showErr('cBNR','获取失败:'+e.message);});
 }
@@ -4973,7 +4990,7 @@ var GlowModule = ModuleRegistry.register(createModule({
     var hr = ctx.hour;
     if(!((hr>=4&&hr<=8) || (hr>=16&&hr<=20))) return null; // 火烧云：朝/晚霞窗口
     var isSr = hr<=8;
-    var gs=0; try{ gs=calcGlow(r,0,isSr,0,ctx.lat)||0; }catch(e){}
+    var gs=safeScore('calcGlow', function(){ return calcGlow(r,0,isSr,0,ctx.lat); });
     if(gs<30) return null;
     return {module:'glow', score:Math.round(gs), hour:ctx.iso, phase:isSr?'朝霞':'晚霞',
             evTime:isSr?ctx.sun.sr:ctx.sun.ss, r:r};
@@ -5035,7 +5052,7 @@ function runGlow(){
             if(v!=null && !isNaN(v)) aodMap[t]=v;
           });
         }
-      }catch(e){}
+      }catch(e){ logFailure('aodMap', e); }
       gST.aodAvailable = Object.keys(aodMap).length>0;
       // Open-Meteo 多点请求返回数组,单点请求返回对象。统一处理。
       var pts = Array.isArray(rawData) ? rawData : [rawData];
@@ -5145,7 +5162,7 @@ function runGlow(){
         return r;
       });
       hideLoad();renderGlow();gMap.draw();
-      try{ PredLog.recordBest('glow',gST.lat,gST.lon,gST.rows,function(r){return Math.max(r.srSc||0,r.ssSc||0);},function(r){return FeatureModel.glow(r,{}).score;},utcOff); }catch(e){}
+      tryLog('PredLog.recordBest', function(){ PredLog.recordBest('glow',gST.lat,gST.lon,gST.rows,function(r){return Math.max(r.srSc||0,r.ssSc||0);},function(r){return FeatureModel.glow(r,{}).score;},utcOff); });
       document.getElementById('gEmp').style.display='none';
     }).catch(function(e){hideLoad();showErr('gBNR','获取失败:'+e.message);});
 }
@@ -5464,7 +5481,7 @@ var AlpsModule = ModuleRegistry.register(createModule({
     var pkElev = ctx.nearMaxPeak || 5000;
     var vwElev = ctx.elev!=null ? ctx.elev : Math.max(0, pkElev-2500);
     // 🟠修复：原传 ctx.sol.az 当峰体朝向 → 方位项恒满分。改传 null 走权重重归一化。
-    var as=0; try{ as=calcAlps(r,pkElev,vwElev,null)||0; }catch(e){}
+    var as=safeScore('calcAlps', function(){ return calcAlps(r,pkElev,vwElev,null); });
     if(as<30) return null;
     return {module:'alps', score:Math.round(as), hour:ctx.iso, phase:hr<=8?'日出':'日落', r:r};
   }
@@ -5532,7 +5549,7 @@ function runAlps(){
       });
       aST.rows=rows;aST.daily=data.daily;aST.peaks={high:pkHigh,mid:pkHigh,low:pkHigh,viewer:baseElev};
       hideLoad();renderAlps(aST.rows,aST.daily,aST.peaks);
-      try{ PredLog.recordBest('alps',aST.lat,aST.lon,aST.rows,function(r){return r.scHigh;},function(r){return FeatureModel.alps(r,pkHigh,baseElev,null).score;},utcOff); }catch(e){}
+      tryLog('PredLog.recordBest', function(){ PredLog.recordBest('alps',aST.lat,aST.lon,aST.rows,function(r){return r.scHigh;},function(r){return FeatureModel.alps(r,pkHigh,baseElev,null).score;},utcOff); });
       document.getElementById('aEmp').style.display='none';
     }).catch(function(e){hideLoad();showErr('aCB','获取失败:'+e.message);});
 }
@@ -5917,7 +5934,7 @@ function resolveLP(lat, lon, viewerElev){
     withTimeout(estimateLPFromCities(lat, lon, viewerElev||0), 16000).then(function(res){
       if(res && res.lp!=null){
         LP_CACHE[key] = {lp:res.lp, conf:res.confidence||'mid', ts:Date.now()};
-        try{ lsSet('photoglow_lp_cache', JSON.stringify(LP_CACHE)); }catch(e){}
+        lsSet('photoglow_lp_cache', JSON.stringify(LP_CACHE));
       } else {
         delete LP_CACHE[key]; // 失败则清锁，下次可重试
       }
@@ -5972,7 +5989,7 @@ function autoDetectLP(lat, lon){
         sel.dispatchEvent(new Event('change'));
         // 写入 LP 缓存供首页/日历复用（原来只有 VIIRS 成功分支写缓存，回退分支漏写，
         // 导致星空详情页测好的等级首页用不上）
-        try{ LP_CACHE[lpCacheKey(lat,lon)]={lp:lp,conf:confidence,ts:Date.now(),src:'auto'}; lsSet('photoglow_lp_cache',JSON.stringify(LP_CACHE)); }catch(e){}
+        LP_CACHE[lpCacheKey(lat,lon)]={lp:lp,conf:confidence,ts:Date.now(),src:'auto'}; lsSet('photoglow_lp_cache',JSON.stringify(LP_CACHE));
         return lp;
       });
     }).catch(function(){
@@ -6019,7 +6036,7 @@ var StarModule = ModuleRegistry.register(createModule({
     }catch(e){ try{ mp = moonPhase(ctx.date); }catch(e2){ mp = 0; } }
     var effPh = moonDown ? 0 : mp;
     var lpHome = resolveLP(ctx.lat, ctx.lon, ctx.elev);
-    var ss=0; try{ ss=calcStar(r, effPh, lpHome, ctx.sol.alt)||0; }catch(e){}
+    var ss=safeScore('calcStar', function(){ return calcStar(r, effPh, lpHome, ctx.sol.alt); });
     if(ss<30) return null;
     return {module:'star', score:Math.round(ss), hour:ctx.iso, phase:'深夜', r:r};
   }
@@ -6057,7 +6074,7 @@ function runStar(){
             if(v!=null && !isNaN(v)) aodMapS[t]=v;
           });
         }
-      }catch(e){}
+      }catch(e){ logFailure('aodMap', e); }
       data._aodMap = aodMapS; // 挂到 data 上，供 getPreciseStarrySkyAnalysis 逐时读取
       var rows=h.time.map(function(ti,i){
         var dt=new Date(ti),mp=moonPhase(dt);
@@ -6123,7 +6140,7 @@ function runStar(){
         hideLoad();
         if(!ModuleRace.canRender('star',_tok)){ return; } // 预热期间已切页/新请求 → 丢弃
         renderStar(rows,data.daily,lp,nightAnalyses);
-        try{ PredLog.recordBest('star',sST.lat,sST.lon,rows,function(r){return r.starScore;},function(r){return FeatureModel.star(r,r.moonPh,lp,r.sunAlt).score;},utcOff); }catch(e){}
+        tryLog('PredLog.recordBest', function(){ PredLog.recordBest('star',sST.lat,sST.lon,rows,function(r){return r.starScore;},function(r){return FeatureModel.star(r,r.moonPh,lp,r.sunAlt).score;},utcOff); });
         document.getElementById('sEmp').style.display='none';
       }
 
@@ -6740,7 +6757,7 @@ document.getElementById('hExport').addEventListener('click',function(){
 });
 document.getElementById('hClear').addEventListener('click',function(){
   if(!confirm('确定清空所有反馈数据吗？此操作不可撤销。')) return;
-  try{ localStorage.removeItem('feedback_v1'); }catch(e){}
+  tryLog('clearFeedback', function(){ localStorage.removeItem('feedback_v1'); });
   renderHistory();
 });
 
@@ -6855,7 +6872,7 @@ function oppConsensusCtx(o, meta){
   // star —— 与首页/日历 calcStar 同口径：真实光污染(带缓存) + 太阳高度门控，
   // 确保"共识里的当前模型分"与卡片展示分一致（同一格子不出现两个分数）。
   // 🔴修复：moonPh 原硬编码 0.2（≈新月）→ 满月夜共识分虚高。改为按机会时刻算真实月相。
-  var mpO=0; try{ mpO=moonPhase(new Date(o.hour)); }catch(e){}
+  var mpO=tryLog('moonPhase', function(){ return moonPhase(new Date(o.hour)); }, 0);
   return {moonPh:mpO, lp:(hST.lat!=null?resolveLP(hST.lat,hST.lon,meta.elev):4), sunAlt:(r.sol&&r.sol.alt!=null)?r.sol.alt:undefined};
 }
 
@@ -6930,7 +6947,7 @@ function homeAnalyze48h(lat, lon){
             var m = mods[mid];
             if(typeof m.scoreAt !== 'function') return;
             var opp = null;
-            try{ opp = m.scoreAt(r, ctx); }catch(e){}
+            opp = tryLog('scoreAt', function(){ return m.scoreAt(r, ctx); }, opp);
             if(opp) opps.push(opp);
           });
         });
@@ -7361,7 +7378,7 @@ function calConsensusCtx(d, calMeta, anchorISO){
   }
   // star：与日历 calcStar 同口径（真实光污染缓存）
   // 🔴修复：moonPh 原硬编码 0.2 → 按锚点时刻算真实月相
-  var mpC=0; try{ mpC=moonPhase(anchorISO?new Date(anchorISO):new Date()); }catch(e){}
+  var mpC=tryLog('moonPhase', function(){ return moonPhase(anchorISO?new Date(anchorISO):new Date()); }, 0);
   return {moonPh:mpC, lp:(hST.lat!=null?resolveLP(hST.lat,hST.lon,calMeta.elev):4)};
 }
 // 推荐时间段：按题材锚定真实日出/日落或夜间窗口（复用 GLOW_WIN_OFFSETS 口径）
@@ -7425,22 +7442,22 @@ function buildPhotoCalendar7d(lat, lon){
         sol:sol};
       // 火烧云：朝/晚窗口
       if((hr>=4&&hr<=8)||(hr>=16&&hr<=20)){
-        var isSr=hr<=8, gs=0; try{gs=calcGlow(r,0,isSr,0,lat)||0;}catch(e){}
+        var isSr=hr<=8, gs=safeScore('calcGlow', function(){ return calcGlow(r,0,isSr,0,lat); });
         if(gs>days[dayKey].glow){ days[dayKey].glow=gs; days[dayKey].glowPhase=isSr?'朝霞':'晚霞'; }
       }
       // 云海：清晨
-      if(hr>=4&&hr<=9){ var cs=0; try{cs=calcCloud(r,useElev)||0;}catch(e){} if(cs>days[dayKey].cloud) days[dayKey].cloud=cs; }
+      if(hr>=4&&hr<=9){ var cs=safeScore('calcCloud', function(){ return calcCloud(r,useElev); }); if(cs>days[dayKey].cloud) days[dayKey].cloud=cs; }
       // 日照金山：仅周边有 ≥3000m 高峰
-      if(canAlps && ((hr>=5&&hr<=8)||(hr>=17&&hr<=19))){ var as=0; var pkE=nearMaxPeak||5000, vwE=candElev!=null?candElev:Math.max(0,pkE-2500); try{as=calcAlps(r,pkE,vwE,null)||0;}catch(e){} if(as>days[dayKey].alps){ days[dayKey].alps=as; days[dayKey].alpsPhase=hr<=8?'日出':'日落'; } } // 🟠 方位改传 null（重归一化，与详情页同口径）
+      if(canAlps && ((hr>=5&&hr<=8)||(hr>=17&&hr<=19))){ var pkE=nearMaxPeak||5000, vwE=candElev!=null?candElev:Math.max(0,pkE-2500); var as=safeScore('calcAlps', function(){ return calcAlps(r,pkE,vwE,null); }); if(as>days[dayKey].alps){ days[dayKey].alps=as; days[dayKey].alpsPhase=hr<=8?'日出':'日落'; } } // 🟠 方位改传 null（重归一化，与详情页同口径）
       // 银河（③b）：逐时先累计 calcStar 原始估分到 starRaw，季节门控在日聚合层按天判一次。
       // 🟠增强：与首页/精版同口径 —— 该小时月亮在地平线下则按无月光干扰计（自动避让），
       //   避免"月落后的黑暗窗口"被整晚月照度误杀。
       if(hr>=22||hr<=3){
         var mpCal=moonPhase(dt), moonDownCal=false;
-        try{ moonDownCal = moonAltitude(trueUtcDate(ti,utcOff), lat, lon) <= 0; }catch(e){}
+        moonDownCal = tryLog('moonAltitude', function(){ return moonAltitude(trueUtcDate(ti,utcOff), lat, lon) <= 0; }, moonDownCal);
         var effPhCal = moonDownCal ? 0 : mpCal;
-        var lpCal=resolveLP(lat,lon,candElev); var ss=0;
-        try{ss=calcStar(r,effPhCal,lpCal,sol.alt)||0;}catch(e){}
+        var lpCal=resolveLP(lat,lon,candElev);
+        var ss=safeScore('calcStar', function(){ return calcStar(r,effPhCal,lpCal,sol.alt); });
         if(ss>(days[dayKey].starRaw||0)) days[dayKey].starRaw=ss;
       }
     });
@@ -7868,7 +7885,7 @@ function initHomePage(){
 }
 setTimeout(initHomePage, 200);
 // 应用启动后做一次地形缓存配额检查（LRU 防白屏）
-setTimeout(function(){ try{ checkStorageQuota(); }catch(e){} }, 1500);
+setTimeout(function(){ tryLog('checkStorageQuota', checkStorageQuota); }, 1500);
 
 // 📱 移动端 UI 改造
 // 不再用抽屉。改为：用 details 自动折叠 .side 内除"定位 + 主按钮 + 提示卡"以外的内容。
@@ -7933,7 +7950,7 @@ setTimeout(wrapAdvParams, 0);
 
 // 初始化
 renderWiki();
-try{ renderFbReview(); }catch(e){}   // 启动即检查：有没有已到期的实拍回填要问
+tryLog('renderFbReview', renderFbReview);   // 启动即检查：有没有已到期的实拍回填要问
 
 </script>
 </body>

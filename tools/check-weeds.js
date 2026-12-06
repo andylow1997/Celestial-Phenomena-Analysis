@@ -138,6 +138,24 @@ rule('token-hex', () => {
   return out;
 });
 
+// 规则 8：不许写空的 catch——评分失败变成 0 分、存储写失败，都会悄悄消失。
+// 评分用 safeScore，存储用 lsSet，其他步骤用 tryLog，已有 try/catch 块就在 catch 里调用 logFailure。
+rule('empty-catch', () => {
+  const a = analyze();
+  const out = [];
+  (function walk(n) {
+    if (!n || typeof n.type !== 'string') return;
+    if (n.type === 'CatchClause' && n.body.body.length === 0) {
+      out.push([lineOf(a.start + n.start), '空的 catch：评分用 safeScore(label, fn)，存储用 lsSet，其他用 tryLog 或 logFailure(label, e)']);
+    }
+    for (const k of Object.keys(n)) {
+      const v = n[k];
+      if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v.type === 'string') walk(v);
+    }
+  })(a.ast);
+  return out;
+});
+
 let failed = 0;
 for (const r of rules) {
   const found = r.fn();
