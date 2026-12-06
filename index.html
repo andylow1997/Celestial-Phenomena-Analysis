@@ -1066,17 +1066,6 @@ function showErr(bannerId, msg){
   b.innerHTML='⚠️ '+escHTML(msg); // 🔴安全：msg 可能含 e.message 等外部字符串，统一转义
   setTimeout(function(){b.style.display='none';},5000);
 }
-// 通用提示(成功/中性)
-function showInfo(bannerId, msg, color){
-  var b=document.getElementById(bannerId);
-  if(!b) return;
-  color=color||'#4ecdc4';
-  b.style.display='block';
-  b.style.background='rgba(78,205,196,0.07)';
-  b.style.border='1px solid rgba(78,205,196,0.18)';
-  b.style.color=color;
-  b.innerHTML=msg;
-}
 
 // ══════════════════════════════════════════
 // 分数 → 等级映射(用户层面用等级,内部仍保留分数)
@@ -2222,13 +2211,6 @@ function renderHimawariBox(box){
   box.appendChild(btn);
   box.appendChild(panel);
 }
-// 初始化页面上所有 .himawari-box（懒加载：仅当容器可见时）
-function initHimawariBoxes(){
-  var boxes=document.querySelectorAll('.himawari-box');
-  for(var i=0;i<boxes.length;i++){ renderHimawariBox(boxes[i]); }
-}
-
-var MAP_OVERLAYS={}; // 已废弃地图叠加卫星层（保留空对象兼容旧引用）
 
 function MapEng(baseId, wrapId, onSel, ovCb){
   var cv=document.getElementById(baseId), ctx=cv.getContext('2d');
@@ -2804,35 +2786,6 @@ function modelCompareEngine(rByModel, calcFn, calcArgs){
     consistencyLevel: mcConsistencyLevel(spread, basedOnN)
   };
 }
-// 共用展示组件：三行——预测等级 / 模型一致性 / 可信度。无气象术语。
-// 按 ②C 决定：可信度只显高/中/低（与一致性同源），不显百分比。
-// compact=true 时输出紧凑徽章（用于卡片角落 / 首页）。
-function consistencyBadgeHTML(cmp, compact){
-  if(!cmp || cmp.averageScore==null){
-    return '<span style="font-size:9.5px;color:#5a7a9a;">暂无多模型数据</span>';
-  }
-  var tier = scoreToTier(cmp.averageScore);
-  var lvl  = cmp.consistencyLevel;
-  // 一致性/可信度配色
-  var lc = (lvl==='高')?'#22c55e':(lvl==='中')?'#f5c842':(lvl==='单模型')?'#5a7a9a':'#ef4444';
-  var nNote = '基于 '+cmp.basedOnN+' 个模型';
-  if(compact){
-    return '<span style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;">'
-      +'<span style="padding:1px 7px;border-radius:5px;background:'+tier.color+'18;color:'+tier.color+';border:1px solid '+tier.color+'40;">'+tier.emoji+' '+tier.label+'</span>'
-      +'<span style="padding:1px 7px;border-radius:5px;background:'+lc+'18;color:'+lc+';border:1px solid '+lc+'40;">一致性 '+lvl+'</span>'
-      +'<span style="color:#5a7a9a;font-size:9px;">'+nNote+'</span>'
-      +'</span>';
-  }
-  return '<div class="card" style="background:rgba(78,205,196,0.04);border-color:rgba(78,205,196,0.18);padding:9px 12px;">'
-    +'<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:11px;">'
-    +'<span style="color:#9ab8c8;">🎯 预测等级 <b style="color:'+tier.color+';">'+tier.emoji+' '+tier.label+'</b></span>'
-    +'<span style="color:#3a5a7a;">|</span>'
-    +'<span style="color:#9ab8c8;">📡 模型一致性 <b style="color:'+lc+';">'+lvl+'</b></span>'
-    +'<span style="color:#3a5a7a;">|</span>'
-    +'<span style="color:#9ab8c8;">✅ 可信度 <b style="color:'+lc+';">'+lvl+'</b></span>'
-    +'<span style="margin-left:auto;color:#5a7a9a;font-size:9.5px;">'+nNote+'</span>'
-    +'</div></div>';
-}
 
 // ══════════════════════════════════════════════════════════════════════
 // 📡 模型共识指数（Model Consensus Index）—— 统一组件，首页/详情页/机会日历共用
@@ -2948,12 +2901,6 @@ function computeConsensus(module, lat, lon, anchorISO, ctx){
   }).catch(function(){ return null; });
 }
 
-// ⚠️ 已被下方 bindTabs/bindDelegate/applyTabState 取代（事件委托版）。
-// 保留此函数定义只是为了不留下未定义引用的风险，新代码不应再调用它。
-function swTab(ids,active,btns,activebtn){
-  ids.forEach(function(id){var el=document.getElementById(id);if(el)el.style.display=id===active?'block':'none';});
-  btns.forEach(function(id){var el=document.getElementById(id);if(el)el.className='tab'+(id===activebtn?' on':'');});
-}
 // 趋势图（修复对齐）
 var SCALES={c:1,g:1,a:1,s:1};
 // ══════════════════════════════════════════════════════════════════════
@@ -4388,17 +4335,6 @@ function scoreBreakdownHTML(module, r, finalScore, accentColor, extras){
   return h;
 }
 
-// V2预留：单条样本的数据库字段（用于未来收集用户反馈"无霞/普通霞/明显火烧云/爆烧"，
-// 积累1000+样本后可用Logistic Regression/Random Forest/XGBoost替代手工权重）
-function buildGlowV2Sample(r, lat, lon, country, actualResult){
-  return {
-    lat:lat, lon:lon, country:country||'',
-    highCloud:r.cHigh||0, midCloud:r.cMid||0, lowCloud:r.cLow||0,
-    humidity:r.rh||0, visibility:r.vis||0, cape:r.cape||0, rain:r.rain3h||0,
-    sunElevation:(r.sol&&r.sol.alt!=null)?r.sol.alt:null,
-    actualResult: actualResult||'' // '无霞' | '普通霞' | '明显火烧云' | '爆烧'
-  };
-}
 
 // ══════════════════════════════════════════
 // ⭐ 星空算法 v3（含波特尔光污染）
@@ -4695,34 +4631,7 @@ function analyzeSnowLine(fzl, peakElevM, precip){
   return {fzl:Math.round(fzl), peakElev:Math.round(peakElevM), margin:Math.round(margin),
           status:status, label:label, color:color, advice:advice, hasPrecip:hasPrecip};
 }
-// ══════════════════════════════════════════
-// 用途：拍摄点A → 山峰点B 的绝对方位角，用来替代"站在山下用指南针量"这种容易手抖出错的人工测量，
-// 算出来后再跟当天太阳实际方位角比对，判断光线是否真的会"正面"照到山峰朝向观拍点的这一侧。
-//
-// 公式：标准球面大圆初始航向角（initial bearing / forward azimuth）
-//   θ = atan2( sin(Δλ)·cos(φ2), cos(φ1)·sin(φ2) − sin(φ1)·cos(φ2)·cos(Δλ) )
-// 拍摄场景里A-B距离通常只有几公里到几十公里，地球当作球体（而非更精确的WGS84椭球大地线算法）
-// 带来的误差完全可以忽略——上更复杂的椭球模型只会徒增计算量和代码体积，对这个场景没有实际收益。
-//
-// 性能与内存：纯标量运算，6次三角函数+1次atan2，没有任何数组/对象分配，O(1)时间和空间，
-// 哪怕放进地图拖动、滑杆联动这类高频回调里反复调用也不会有性能负担。
-function greatCircleBearing(latA, lonA, latB, lonB){
-  var phi1=latA*Math.PI/180, phi2=latB*Math.PI/180;
-  var dLambda=(lonB-lonA)*Math.PI/180;
-  var y=Math.sin(dLambda)*Math.cos(phi2);
-  var x=Math.cos(phi1)*Math.sin(phi2)-Math.sin(phi1)*Math.cos(phi2)*Math.cos(dLambda);
-  var theta=Math.atan2(y,x)*180/Math.PI;
-  return (theta+360)%360; // 归一化到 0~360°（0=正北，顺时针）
-}
 
-// 大圆距离（Haversine公式），与方位角函数复用同一组思路，供"自动算距离"功能使用
-function greatCircleDistanceKm(latA, lonA, latB, lonB){
-  var R=6371; // 地球平均半径 km
-  var phi1=latA*Math.PI/180, phi2=latB*Math.PI/180;
-  var dPhi=(latB-latA)*Math.PI/180, dLambda=(lonB-lonA)*Math.PI/180;
-  var a=Math.sin(dPhi/2)*Math.sin(dPhi/2)+Math.cos(phi1)*Math.cos(phi2)*Math.sin(dLambda/2)*Math.sin(dLambda/2);
-  return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
-}
 // 大圆"目的地点":从 (lat, lon) 出发,沿方位角 bearingDeg(0=正北顺时针),前进 distKm 后到达的点
 // 用途:火烧云扇区采样——沿日出/日落方位采样 30km/80km 处的云量,作为"地平线扇区"代理
 function destPoint(lat, lon, bearingDeg, distKm){
@@ -4923,31 +4832,6 @@ function terrainHorizonCardHTML(th){
     +'</div>';
 }
 
-// 比对"拍摄点→山峰"绝对方位角 与 当天太阳实际方位角，偏角>20°即给出"光线角度不佳"预警
-// peakBearing: greatCircleBearing(A,B) 算出的山峰绝对方位角（或用户手动输入的方位角）
-// sunAz: 当时刻太阳方位角（取自该小时 solarPos() 算出的 r.sol.az，比固定的"日出/日落表定方位角"更精确，
-//        因为它对应的是算法实际选中的最佳拍摄时刻，而不是官方日出日落瞬间）
-function checkPeakSunAlignment(peakBearing, sunAz){
-  if(peakBearing==null || sunAz==null) return null;
-  var diff=Math.abs(angDiff(peakBearing, sunAz));
-  var diffR=Math.round(diff*10)/10;
-  return {
-    diff: diffR, ok: diff<=20,
-    level: diff<=8?'excellent':diff<=20?'ok':diff<=35?'warn':'bad',
-    detail: diff<=8 ? '太阳几乎正对山峰（偏角'+diffR+'°），光线角度极佳'
-      : diff<=20 ? '偏角'+diffR+'°，在可接受范围内，仍有不错的金山效果'
-      : diff<=35 ? '⚠️ 偏角'+diffR+'°，已超过20°警戒线，太阳会斜向掠过山侧而非正面照射，金山效果明显打折'
-      : '⚠️ 偏角'+diffR+'°，方向严重偏离，太阳照不到山峰朝向观拍点的这一面，建议换山峰或换观拍点'
-  };
-}
-
-// ══ 日照金山预设（旧版预留接口，新版极简化后不再使用，保留防御性兼容） ══
-window.setPk=function(az,el,dist,elev){
-  var a=document.getElementById('aPkAz'); if(a) a.value=az;
-  var b=document.getElementById('aPkEl'); if(b) b.value=el;
-  var c=document.getElementById('aPkDist'); if(c) c.value=dist;
-  var d=document.getElementById('aPkElev'); if(d) d.value=elev;
-};
 
 // ══ 光污染说明更新 ══
 var lpNotes=['','银河肉眼极清晰，M33可直视','银河拱形清晰可见','银河明显，有细节','银河可见，细节较少','银河仅隐约','银河模糊，仅核心可见','银河几乎不可见','城市光害，银河基本不可见','市中心，银河完全不可见'];
@@ -5744,8 +5628,6 @@ var AlpsModule = ModuleRegistry.register(createModule({
 }));
 var aMap = AlpsModule.map;
 
-// 极简版：tier 永远 = 'high'（只算"用户点的那座山"那一个海拔），但保留 setAlpsTier 防 reference error
-function setAlpsTier(tier){ aST.tier=tier; if(aST.rows){renderAlps(aST.rows,aST.daily,aST.peaks);} }
 
 function runAlps(){
   if(!aST.lat){ showErr('aCB','请先点击地图选山峰位置'); return; }

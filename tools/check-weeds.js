@@ -4,10 +4,31 @@
 // 运行：npm run check    （可用 INDEX_HTML=路径 检查别的文件）
 const fs = require('fs');
 const path = require('path');
+const acorn = require('acorn');
 
 const file = process.env.INDEX_HTML || path.join(__dirname, '..', 'index.html');
 const src = fs.readFileSync(file, 'utf8');
 const lines = src.split('\n');
+
+// 解析内联脚本：返回脚本文本、顶层函数声明，以及"去掉注释后"的整份源码（用来数引用次数）
+function analyze() {
+  const m = /<script>([\s\S]*?)<\/script>/.exec(src);
+  const start = m.index + '<script>'.length;
+  const text = m[1];
+  const comments = [];
+  const ast = acorn.parse(text, { ecmaVersion: 'latest', onComment: comments });
+  let stripped = src;
+  for (const c of comments.slice().reverse()) {
+    const a = start + c.start, b = start + c.end;
+    stripped = stripped.slice(0, a) + ' '.repeat(b - a) + stripped.slice(b);
+  }
+  stripped = stripped.replace(/<!--[\s\S]*?-->/g, (x) => ' '.repeat(x.length));
+  const fns = ast.body
+    .filter((n) => n.type === 'FunctionDeclaration')
+    .map((n) => ({ name: n.id.name, offset: start + n.id.start }));
+  return { start, text, ast, stripped, fns };
+}
+const lineOf = (offset) => src.slice(0, offset).split('\n').length;
 
 const rules = [];
 function rule(id, fn) { rules.push({ id, fn }); }
@@ -31,6 +52,18 @@ rule('duplicate-local-hm', () => {
       out.push([i + 1, '重复的本地时间格式化函数：请改用 localHM(date, utcOffsetSec)']);
     }
   });
+  return out;
+});
+
+// 规则 3：顶层函数必须有人调用。删除没用的函数，别留着"以防万一"——后来的人会照着它抄。
+rule('unused-fn', () => {
+  const a = analyze();
+  const out = [];
+  for (const f of a.fns) {
+    const re = new RegExp('(?<![\\w$])' + f.name.replace(/\$/g, '\\$') + '(?![\\w$])', 'g');
+    const n = (a.stripped.match(re) || []).length;
+    if (n <= 1) out.push([lineOf(f.offset), `函数 ${f.name} 从未被调用（注释里的不算）：请直接删除，需要时再从 git 历史找回`]);
+  }
   return out;
 });
 
