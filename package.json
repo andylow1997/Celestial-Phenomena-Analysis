@@ -4,7 +4,8 @@
   "description": "天象分析（index.html 单页应用）的测试与检查",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "check": "node tools/check-weeds.js"
+    "check": "node tools/check-weeds.js",
+    "verify": "npm run check && npm test"
   },
   "repository": {
     "type": "git",
