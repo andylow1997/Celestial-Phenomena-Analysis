@@ -519,16 +519,13 @@ function showToast(msg, color){
   t._h=setTimeout(function(){ t.style.display='none'; }, 3200);
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // localStorage 版本与迁移（🟠④）
-// ──────────────────────────────────────────────────────────────────────
 // 现状：各键已带 _v1 后缀且都有 try/catch，但没有【全局 schema 版本】，未来一旦
 //   改动某个键的数据结构，旧设备上的旧数据会以新代码的预期去解析 → 静默出错。
 // 方案：维护一个集中版本号 STORAGE_VERSION。启动时读取已存版本，逐级运行 MIGRATIONS
 //   把旧数据迁移到当前结构，再写回新版本号。现在是首次引入，基线版本=1（不动任何现有
 //   数据，只登记版本）。以后改结构时：把 STORAGE_VERSION+1，并在 MIGRATIONS 里加一条
 //   from N→N+1 的转换函数即可，旧数据自动平滑升级。
-// ══════════════════════════════════════════════════════════════════════
 var STORAGE_VERSION = 1;
 var STORAGE_VERSION_KEY = 'photoglow_storage_version';
 // MIGRATIONS[n] = function(){ 把 schema 从 n 升到 n+1 }
@@ -591,9 +588,7 @@ function applyLang(){
   if(typeof renderHomeOpps==='function' && hST.lat!=null) renderHomeOpps();
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // AppState —— 跨模块共享状态的集中命名空间（🔴①）
-// ──────────────────────────────────────────────────────────────────────
 // 诊断里说"全局状态太多"是对的，但要分清两类：
 //   ① 模块私有状态（lat/lon/model/rows…）—— 已收进各 Module.state（前几轮完成）。
 //   ② 跨模块基础设施（当前页、各页地图、fetch 缓存、语言、全局模型）—— 它们【本就不
@@ -606,7 +601,6 @@ function applyLang(){
 //   · 原始值型（currentPage / lang / model）→ AppState 提供 get/set 访问器，新代码统一
 //     走 AppState，旧代码继续用全局名；set 时同步回全局，保证两者一致、零回归。
 // 新代码请优先用 AppState.*；旧的全局名保留为兼容层，不再新增对它们的直接引用。
-// ══════════════════════════════════════════════════════════════════════
 // ── 页面标识常量（🟠⑤ Magic String → 集合）──
 // pgCloud/pgGlow/... 过去到处是裸字符串，打错一个不报错、直接运行时失效。
 // 这里集中定义；新代码引用 PAGES.CLOUD 而非字符串字面量。值与 HTML 的 id / data-page 一致。
@@ -663,9 +657,7 @@ document.querySelectorAll('.ntab[data-page]').forEach(function(btn){
   });
 });
 
-// ══════════════════════════════════════════════════════════════════════
 // 模块化框架（ModuleRegistry）
-// ──────────────────────────────────────────────────────────────────────
 // 目的：把过去散落在全局、靠 c***/g***/a***/s*** 前缀区分的「火烧云/云海/
 // 日照金山/星空」四套逻辑，各自收口成一个独立对象（CloudModule 等），
 // 对外只暴露统一接口：state / run / render / init。
@@ -683,7 +675,6 @@ document.querySelectorAll('.ntab[data-page]').forEach(function(btn){
 //   2) 填四件事：prefix(DOM 前缀) / makeMap(地图选点回调) / run / render
 //   3) ModuleRegistry.register(AuroraModule)
 //   不需要再复制任何绑定/缩放/滚动样板代码。
-// ══════════════════════════════════════════════════════════════════════
 var ModuleRegistry = {
   _list: {},
   register: function(mod){
@@ -775,9 +766,7 @@ function attachModuleEls(mod){
   });
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // buildAnalyzerShell —— 四个分析页 80% 相同的骨架，集中在这一处生成
-// ──────────────────────────────────────────────────────────────────────
 // 过去四个页面的"定位模式 / 天气模型 / 地图 / 结果区 / 空状态 / 确认按钮"
 // 是逐页复制的 HTML，改一个按钮颜色要改四遍。现在改成：
 //   · HTML 里每个分析页只留一个 <div id="pgXxx" data-analyzer="xxx" data-*...>
@@ -792,11 +781,8 @@ function attachModuleEls(mod){
 // ⚠️ 时序：本函数必须在任何模块 init() 之前执行（init 会 getElementById 这些元素）。
 //   脚本在此处（模块注册之前）立即对所有 [data-analyzer] 容器调用一次。
 // 槽位插入顺序：[body-top] → 地图 → himawari → [body-extra] → 结果区 → 空状态
-// ══════════════════════════════════════════════════════════════════════
 var ANALYZER_PREFIX = { cloud:'c', glow:'g', alps:'a', star:'s' };
-// ══════════════════════════════════════════════════════════════════════
 // EL_SUFFIX —— DOM id 后缀的【单一真相源】（🟠①）
-// ──────────────────────────────────────────────────────────────────────
 // 过去后缀（'GB'/'MW'/'LP'…）以裸字符串散落在 buildAnalyzerShell 的模板、
 // attachModuleEls 的映射、bindMode/enableGo 等处，拼错只在运行时才暴露。
 // 现在把"语义名 → 后缀"集中在这里一处定义：attachModuleEls 直接引用它，
@@ -804,7 +790,6 @@ var ANALYZER_PREFIX = { cloud:'c', glow:'g', alps:'a', star:'s' };
 // buildAnalyzerShell 生成的 HTML 仍是字面量（改其结构风险高，不动），但本表与
 // 其后缀严格对应，并由 shell_test 自动校验四页生成的 HTML 含本表全部 id。
 // 改/加部件：只改本表 + buildAnalyzerShell 对应一行，二者保持一致即可。
-// ══════════════════════════════════════════════════════════════════════
 var EL_SUFFIX = {
   common: {
     mapModeButton:'BM', nameModeButton:'BN', searchWrap:'NW', placeQuery:'PQ', searchButton:'SB',
@@ -819,9 +804,7 @@ var EL_SUFFIX = {
     star:{ lpSelect:'LP', lpAuto:'LPAuto', lpNote:'LPNote', viirsButton:'OvViirs' }
   }
 };
-// ══════════════════════════════════════════════════════════════════════
 // 📖 DOM id 命名约定速查表（历史遗留的紧凑前缀法，集中解释一次）
-// ──────────────────────────────────────────────────────────────────────
 // 规则：<模块前缀><部件后缀>。例如 gGB = glow 的 Go Button = 火烧云「确认分析」按钮。
 //
 // 模块前缀：
@@ -845,7 +828,6 @@ var EL_SUFFIX = {
 // ⚠️ 不建议把这些 id 批量改成长名（glowGoButton 等）：涉及 HTML/JS/CSS 三处同步，
 //   170+ 处引用，任一漏改即静默失效，而收益仅是可读性。需要可读引用时，
 //   用下方各模块对象暴露的语义化属性（GlowModule.el.goButton 等），见 attachModuleEls()。
-// ══════════════════════════════════════════════════════════════════════
 function _slotHTML(container, cls){
   var tpl = container.querySelector('template.'+cls);
   return tpl ? tpl.innerHTML : '';
@@ -992,9 +974,7 @@ function pruneFetchCache(){
     }
   }
 }
-// ══════════════════════════════════════════════════════════════════════
 // ModuleRace —— 页面切换竞态守卫（🔴②）
-// ──────────────────────────────────────────────────────────────────────
 // 问题：用户在 A 页点"分析"，fetch 未返回就切到 B 页；A 的 Promise 回来后
 //   继续 render，可能把结果画到 B 页、或污染共享 DOM/状态。原来只有
 //   CURRENT_PAGE 但没有"作废旧请求"的机制。
@@ -1003,7 +983,6 @@ function pruneFetchCache(){
 //   仍是本模块页"时才允许 render。慢网下旧请求回来会被丢弃，不再覆盖新页。
 // 不引入 AbortController：那要改所有 fetch 签名，风险大；token 守卫已能杜绝
 //   "旧结果覆盖新页"这一核心症状（请求仍会跑完，但结果被安全丢弃）。
-// ══════════════════════════════════════════════════════════════════════
 var ModuleRace = {
   _tokens: {},
   _pageOf: MODULE_PAGE,
@@ -1067,11 +1046,9 @@ function showErr(bannerId, msg){
   setTimeout(function(){b.style.display='none';},5000);
 }
 
-// ══════════════════════════════════════════
 // 分数 → 等级映射(用户层面用等级,内部仍保留分数)
 // ── 原版直接展示"82 分"会让用户误解为"82% 概率",这是导致"觉得不准"的主要心理原因
 // ── 现在转换成 4 档可能性 + 内部分数(可在 detail 里查看,但不强调)
-// ══════════════════════════════════════════
 function scoreToTier(score){
   if(score>=70) return {label:'高可能', color:'#22c55e', emoji:'🌟', desc:'条件优秀,值得专程前往'};
   if(score>=50) return {label:'中可能', color:'#84cc16', emoji:'⭐', desc:'条件良好,值得安排'};
@@ -1096,9 +1073,7 @@ function assessConfidence(opts){
   return         {level:'低', color:'#ef4444', tip:'模型间分歧大,仅供大致判断'};
 }
 
-// ══════════════════════════════════════════
 // 用户反馈(localStorage,为后续接后端做准备)
-// ══════════════════════════════════════════
 function saveFeedback(module, lat, lon, date, predictedScore, actual, model, meta, grade){
   try {
     var key='feedback_v1';
@@ -1250,9 +1225,7 @@ window.exportFeedback=function(){
   return JSON.parse(d);
 };
 
-// ══════════════════════════════════════════════════════════════════════
 // PredLog —— 预测→实拍回填闭环
-// ──────────────────────────────────────────────────────────────────────
 // 目的：让"预测 85 分"变成可校验的数字。每次「确认分析」自动记录未来 48h 内
 // 该模块的最佳窗口预测（legacy 分 + feature 分）；目标时刻过后，首页主动追问
 // 「实际如何」（🔥爆了/😐一般/❌没戏，一次点击）；样本 ≥10 条后展示：
@@ -1260,7 +1233,6 @@ window.exportFeedback=function(){
 //   ② legacy vs feature 谁更接近实际（引擎之争由数据裁决，不再靠辩论）
 // 数据复用 feedback_v1 键（与既有即时反馈 👍/👎 共存：本闭环记录带 pending 标记；
 // 旧 good/bad 在统计时映射为 ok/miss，零迁移）。上限 300 条防膨胀。
-// ══════════════════════════════════════════════════════════════════════
 var PredLog = {
   KEY:'feedback_v1',
   _load:function(){ return lsParse(this.KEY,'[]')||[]; },
@@ -1407,10 +1379,8 @@ document.addEventListener('click', function(e){
   }
 });
 
-// ══════════════════════════════════════════
 // 通用免责说明卡(每个分析页顶部显示一次)
 // ── 解决"用户看到82分以为=82%概率"的核心心理问题
-// ══════════════════════════════════════════
 function disclaimerCardHTML(moduleName, confidence){
   confidence = confidence || {level:'中', color:'#f5c842', tip:'数据有一定分歧,作为参考'};
   return '<div class="card" style="background:rgba(78,205,196,0.04);border-color:rgba(78,205,196,0.2);padding:9px 12px;">'
@@ -1426,7 +1396,6 @@ function disclaimerCardHTML(moduleName, confidence){
     +'</div></div>';
 }
 // fromNow(rows, moduleType)
-// ────────────────────────────────────────────────────────────────
 // 默认行为（moduleType 省略，或传 'sunrise'/'sunset'/'cloud' 等）：
 //   保留"从当前整小时起"的数据 —— 适合火烧云/云海/日照金山这类"向前看"的模块（用户关心的是接下来还会不会发生）。
 //
@@ -1457,11 +1426,9 @@ function moonPhase(d){var known=new Date('2000-01-06T18:14:00Z');return((((d-kno
 function moonIll(ph){return Math.round(50*(1-Math.cos(ph*Math.PI/180)));}
 function moonEmo(ph){return['🌑','🌒','🌓','🌔','🌕','🌖','🌗','🌘'][Math.round(ph/45)%8];}
 
-// ══════════════════════════════════════════════════
 // 月出/月落时间估算（简化天文算法）
 // 原理：月球赤经/赤纬随时间变化，结合观测点纬度计算地平线穿越时刻
 // 精度：±10-15分钟（足够摄影规划使用，专业级需用NASA JPL星历）
-// ══════════════════════════════════════════════════
 function moonPosition(date){
   // 简化月球轨道模型（基于儿历，误差角约1-2度，足够估算月出月落）
   var JD = date/864e5 + 2440587.5;
@@ -1598,9 +1565,7 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
   // 用"目标日期的UTC日期组件"算夜晚窗口,确保跨时区时不偏移
   var targetDayUtc = new Date(Date.UTC(targetDate.getUTCFullYear(), targetDate.getUTCMonth(), targetDate.getUTCDate(), 0, 0, 0));
 
-  // ──────────────────────────────────────────────
   // 第一步：截取"今晚"的时间范围（今天18:00 → 明天08:00,均为观测点本地时间）
-  // ──────────────────────────────────────────────
   // 观测点本地的18:00 对应的真实UTC毫秒 = 当天UTC的0点 + 18小时 - utcOffsetSec
   var nightStart = new Date(targetDayUtc.getTime() + 18*3600*1000 - utcOffsetSec*1000);
   var nightEnd = new Date(nightStart.getTime() + 14*3600*1000); // 持续14小时覆盖到次日08:00
@@ -1611,11 +1576,9 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
     var t = trueUtcDate(h.time[i], utcOffsetSec); // ← 修复:用真实UTC而不是 new Date()
     if(t < nightStart || t > nightEnd) continue; // 只分析"今晚"范围内的小时
 
-    // ──────────────────────────────────────────────
     // ① 多层云量分析（精准核心）—— 计算"有效遮挡率"
     // 低云+中云权重0.6（只要有就基本无法拍摄）
     // 高云（薄卷云）权重0.2（少量可拍星轨）
-    // ──────────────────────────────────────────────
     var cLow = h.cloudcover_low ? h.cloudcover_low[i] : (h.cloudcover[i]*0.4);
     var cMid = h.cloudcover_mid ? h.cloudcover_mid[i] : (h.cloudcover[i]*0.3);
     var cHigh = h.cloudcover_high ? h.cloudcover_high[i] : (h.cloudcover[i]*0.3);
@@ -1636,11 +1599,9 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
     // 严格门槛：低云或中云单项超过55%时，无论如何直接判定为不可拍摄（一票否决式封顶）
     if(cLow > 55 || cMid > 55) cloudScore = Math.min(cloudScore, 8);
 
-    // ──────────────────────────────────────────────
     // ② 视宁度与视见度（Seeing & Transparency）
     // 湿度>85%：低空易起雾结露，权重0.15扣分
     // 能见度<10km：直接判定不推荐
-    // ──────────────────────────────────────────────
     var rh = h.relativehumidity_2m[i];
     var vis = h.visibility ? h.visibility[i] : null; // 米
     var visKm = vis!=null ? vis/1000 : null;
@@ -1654,19 +1615,15 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
     var aodH = (weatherData._aodMap && weatherData._aodMap[h.time[i]]!=null) ? weatherData._aodMap[h.time[i]] : null;
     transparencyScore *= starAodGate(aodH);
 
-    // ──────────────────────────────────────────────
     // ③ 风速与降水（基础可拍摄性）
-    // ──────────────────────────────────────────────
     var wind = h.windspeed_10m[i];
     var precip = h.precipitation[i];
     var windPenalty = wind > 35 ? Math.min(0.3, (wind-35)/40) : 0;
     var rainVeto = precip > 0.3;
 
-    // ──────────────────────────────────────────────
     // ④ 月光干扰自动避让 —— 核心自动化逻辑
     // 根据月出/月落时间，判断此刻月亮是否在地平线以上
     // 在地平线以上 且 月面反射率高 → 严重压制银河和暗弱星体
-    // ──────────────────────────────────────────────
     var moonUp = isMoonUpAtTime(t, astronomicalData.moonrise, astronomicalData.moonset, nightStart, nightEnd);
     var moonIllum = astronomicalData.moonIllumination || 0;
     // moonDamp：月光对"天空黑暗程度"的削弱系数（1=完全不受影响，越接近0越糟）
@@ -1682,7 +1639,6 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
     }
     var moonScore = moonDamp * 100; // 仅用于明细展示
 
-    // ──────────────────────────────────────────────
     // ④.5 【关键修复】天文暗夜门控 —— 天没黑就没有星空可拍
     // 之前算法只看月光，月亮一落下就给高分，但月亮凌晨落下时往往
     // 天文晨光已经开始、天快亮了，根本拍不到星空。这里按太阳高度角把关：
@@ -1691,16 +1647,13 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
     //   -12° ~ -6°   → 航海暮光，天明显发亮，0.35 → 0.08
     //   -6°  ~  0°   → 民用暮光，基本不能拍星，0.08 → 0
     //   > 0°         → 白天，直接 0
-    // ──────────────────────────────────────────────
     var sunAlt = solarPos(t, lat, lon).alt;
     var darkGate = starDarkGate(sunAlt); // 共享曲线（与简版 calcStar 同源）
 
-    // ──────────────────────────────────────────────
     // 综合小时得分：
     // 第一步，计算"纯天气基础分"（云况65% + 视宁度25% + 风速10%）—— 代表抛开月光，天空本身有多干净
     // 第二步，用月光削弱系数(moonDamp)对基础分进行乘法压制 —— 这样满月时即使天气完美，
     //   分数也会被显著拉低，而非被云况/视宁度的高分稀释抵消（符合"自动避让"的设计意图）
-    // ──────────────────────────────────────────────
     var weatherBase = cloudScore*0.65 + transparencyScore*0.25 + (1-windPenalty)*100*0.10;
     var hourScore = weatherBase * moonDamp;
     if(rainVeto) hourScore = Math.min(hourScore, 5); // 降水一票否决
@@ -1724,9 +1677,7 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
     });
   }
 
-  // ──────────────────────────────────────────────
   // 第二步：自动提取"最佳拍摄窗口"——连续得分≥60的时间段合并
-  // ──────────────────────────────────────────────
   var THRESHOLD = 60;
   var windows = [];
   var curStart = null;
@@ -1744,21 +1695,17 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
   }
   if(curStart) windows.push(fmtWindow(curStart.time, hourlyBreakdown[hourlyBreakdown.length-1].time));
 
-  // ──────────────────────────────────────────────
   // 第三步：银河核心可见性判断（按月份季节）
   // 北半球：银河核心（天蝎/人马座方向）3-10月夜间可见，最佳5-8月
   // 11-1月银河核心与太阳同升同落，夜间不可见，适合拍星轨
-  // ──────────────────────────────────────────────
   var month = targetDate.getMonth()+1; // 1-12
   var galacticCoreVisible = (month>=3 && month<=10);
   var galacticCoreNote = galacticCoreVisible
     ? (month>=5&&month<=8 ? '银河核心当前处于最佳可见期' : '银河核心可见但非最佳角度')
     : '此时非银河核心拍摄季，银河核心白天升起夜间不可见，适合拍摄星轨/极简星空';
 
-  // ──────────────────────────────────────────────
   // 第四步：计算整晚综合得分（取最佳窗口的平均分，而非全部小时平均，
   // 避免被白天/傍晚的0分拉低评价——只要有黄金窗口就该给出高分）
-  // ──────────────────────────────────────────────
   var nightScores = hourlyBreakdown.map(function(x){return x.score;});
   var overallScore = nightScores.length ? Math.max.apply(null, nightScores) : 0;
   // 用"最佳窗口平均分"代替单点最高分，更稳健
@@ -1767,9 +1714,7 @@ function getPreciseStarrySkyAnalysis(weatherData, astronomicalData){
     overallScore = Math.round(bestWinScores.reduce(function(a,b){return a+b;},0)/bestWinScores.length);
   }
 
-  // ──────────────────────────────────────────────
   // 第五步：生成专业摄影师风格的中文分析报告
-  // ──────────────────────────────────────────────
   var report = buildStarReport(hourlyBreakdown, windows, astronomicalData, galacticCoreVisible, galacticCoreNote, overallScore);
 
   // 🌙 任务7：统计被地形挡月的"重获暗夜"小时（月本在天上但被山挡住 → 无光害）
@@ -1922,9 +1867,7 @@ function localHM(date, utcOffsetSec){
   return pad2(shifted.getUTCHours())+':'+pad2(shifted.getUTCMinutes());
 }
 
-// ══════════════════════════════════════════
 // 🌌 银河系核心（人马座 A* / Sgr A*）地平坐标计算
-// ══════════════════════════════════════════
 // 原理：和 solarPos() 完全一样的"赤道坐标→地平坐标"标准转换，唯一区别是太阳的赤经/赤纬要按轨道公式
 // 实时算，而银河核心的赤道坐标在恒星尺度上千年内基本不变，直接用一个固定常数即可（J2000历元）：
 //   赤经 RA = 17h45m → 换算成角度：(17 + 45/60) × 15°/小时 = 266.25°
@@ -1955,9 +1898,7 @@ function galacticCorePos(date, lat, lon){
   return {az:(az+360)%360, alt:alt};
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 🌌 MilkyWayEngine —— 银河核心升落 + 三窗口 + 拍摄建议（功能层 ④）
-// ──────────────────────────────────────────────────────────────────────
 // 纯函数，无网络。复用 galacticCorePos / solarPos / moonAltitude / moonPhase / moonIll / azToCompass。
 // 阈值（按确认）：
 //   核心升起/落下：核心高度 0°（几何地平线，天文事实）
@@ -1969,7 +1910,6 @@ function galacticCorePos(date, lat, lon){
 //   逐 10 分钟向后扫 14 小时（覆盖 18:00→次日 08:00 整夜）。
 // 月干扰判定：月在地平线下(alt<0) 视为无干扰；月在地平线上时，按月照度(0~100)折算干扰强度，
 //   照度<25% 仍可接受（细月牙）。
-// ══════════════════════════════════════════════════════════════════════
 var MW_THRESH = { riseSet:0, best:10, archLo:5, archHi:25, vertical:30 };
 // 从采样序列里提取"满足条件 cond 的连续区间"中跨度最大的一段 → {start,end} | null
 function mwLongestRange(samples, cond){
@@ -2082,17 +2022,13 @@ function buildSunEv(daily){
 // ══ 地图引擎 ══
 var TS=256;
 
-// ══════════════════════════════════════════════════════════════════════
-// ══════════════════════════════════════════════════════════════════════
 // 🛰️ Himawari-9 实时卫星云图（直接 <img> 嵌入，不走 fetch / 不走地图叠加）
-// ──────────────────────────────────────────────────────────────────────
 // 经反复测试，瓦片拼接 / fetch JSON 在 App WebView 环境里不稳定。改为最简方案：
 // 直接用 <img> 加载一张「东亚-东南亚区域整图」，带多级 onerror 回退，确保至少能出图。
 //   主源：NICT Himawari Real-time（整幅缩略，10 分钟级）
 //   回退1：JMA 气象厅东亚区域图
 //   回退2：显示"点此打开官方云图"链接（彻底失败时也有出路）
 // 图片每 5 分钟自动刷新一次（加时间戳防缓存）。
-// ══════════════════════════════════════════════════════════════════════
 // 候选区域前缀（se1=东南亚, fd_=全圆盘）。文件名格式：{区域}_{波段}_{HHMM}.jpg
 // 关键：末尾 HHMM 是图像的 UTC 时刻，每 10 分钟一张（0000/0010/.../2350）。
 // 不能写死，必须按当前 UTC 时间动态生成，否则永远卡在某一帧死图。
@@ -2362,11 +2298,9 @@ function bindMdl(p,stObj){
   renderUpdTime(p,GLOBAL_MODEL);
 }
 
-// ══════════════════════════════════════
 // GFS/ECMWF 模型更新时间显示
 // GFS：每天 4 次发布(00/06/12/18 UTC)，发布后约4-5小时数据可用
 // ECMWF：每天 2 次发布(00/12 UTC)，发布后约7-9小时数据可用
-// ══════════════════════════════════════
 function getModelUpdateInfo(model){
   var now=new Date();
   var utcH=now.getUTCHours(), utcM=now.getUTCMinutes();
@@ -2456,14 +2390,12 @@ function doSearch(p,mapObj,selFn){
       if(b){b.style.display='block';b.textContent='⚠️ 搜索失败:'+e.message;}
     });
 }
-// ══════════════════════════════════════════════════════════════════════
 // 地形数据永久缓存（性能加固轮新增）
 // ── 海拔(elevation)与周边高峰(peaks)属于"地形"，不随时间变化，可永久缓存。
 // ── 存 localStorage，键按坐标量化（3 位小数 ≈ 110m 网格），跨会话持久，永不过期。
 // ── 内存层 TERRAIN_MEM 作为一级缓存，避免每次都解析 localStorage。
 // ── 对外暴露：terrainGetElev(lat,lon)→Promise<number|null>，全部走 cachedFetch + in-flight 去重。
 // ── 向后兼容：fetchElev(lat,lon,cb) 签名不变，内部改走永久缓存，6 处现有调用零修改即受益。
-// ══════════════════════════════════════════════════════════════════════
 var TERRAIN_LS_KEY='photoglow_terrain_v1';
 var TERRAIN_MEM=null; // 内存映射，懒加载
 function terrainLoad(){
@@ -2499,13 +2431,10 @@ function terrainUnwrap(item){
   return (item && typeof item==='object' && '_at' in item) ? item.v : item; // 旧裸值直接返回
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 🧹 LRU 缓存清理器（localStorage 配额防护）
-// ──────────────────────────────────────────────────────────────────────
 // 策略：terrain 缓存按 _at(最后访问时间) 实现 LRU。当总占用超过 LRU_MAX_BYTES(3MB)，
 //       剔除"最近 30 天内未被访问过"的坐标点 Key；若仍超限，则继续按 _at 从旧到新剔除，
 //       直到回落到 75% 水位。任何地形数据请求执行前都先 checkStorageQuota() 防止白屏。
-// ══════════════════════════════════════════════════════════════════════
 var LRU_MAX_BYTES = 3*1024*1024;          // 3MB 触发清理
 var LRU_TARGET_BYTES = LRU_MAX_BYTES*0.75; // 清到 75% 水位
 var LRU_STALE_MS = 30*24*3600*1000;        // 30 天未访问视为陈旧
@@ -2600,9 +2529,7 @@ function terrainGetPeak(lat,lon){
   }).catch(function(){return 0;});
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 🌐 WeatherModelProvider —— 统一三模型取数 + 字段归一化（架构层 ①）
-// ──────────────────────────────────────────────────────────────────────
 // 目标：为 ModelCompareEngine 提供"同坐标、同字段集、三模型并行"的归一化数据，
 //       屏蔽各模块各自拼 URL 的差异，全部走 cachedFetch（30min TTL + in-flight 去重）。
 // 设计要点：
@@ -2612,18 +2539,15 @@ function terrainGetPeak(lat,lon){
 //   ③ 单点请求（对比只需主点分数，不含火烧云扇区代理那套多点逻辑）。
 //   ④ 某模型失败/无该字段 → 该模型返回 null，由 ModelCompareEngine 自动剔除，不拖垮其它模型。
 //   ⑤ 纯取数 + 归一化，不含任何评分；不改任何现有 run*/calc*。
-// ══════════════════════════════════════════════════════════════════════
 var WM_MODELS=[
   {key:'gfs',   api:'gfs_seamless',  label:'GFS',   flag:'🇺🇸'},
   {key:'ecmwf', api:'ecmwf_ifs025', label:'ECMWF', flag:'🇪🇺'},
   {key:'icon',  api:'icon_seamless', label:'ICON',  flag:'🇩🇪'}
 ];
 
-// ══════════════════════════════════════════════════════════════════════
 // 🌐 全局气象模型（单一真相源）
 // 首页、火烧云/云海/日照金山/星空详情页、机会日历、收藏地点全部共用此模型，
 // 切换后统一刷新，杜绝"不同页面用不同模型数据"。
-// ══════════════════════════════════════════════════════════════════════
 var GLOBAL_MODEL = lsGet('photoglow_model', null) || 'gfs_seamless';
 function modelApiToLabel(api){
   return api==='ecmwf_ifs025'?'ECMWF':api==='icon_seamless'?'ICON':'GFS';
@@ -2730,9 +2654,7 @@ function wmFetchAllModels(lat, lon, fieldKey, days){
 
 function enableGo(p){var b=document.getElementById(p+'GB');b.disabled=false;b.style.opacity='1';}
 
-// ══════════════════════════════════════════════════════════════════════
 // ⚖️ ModelCompareEngine —— 三模型评分对比 + 一致性（架构层 ②）
-// ──────────────────────────────────────────────────────────────────────
 // 职责：纯计算。对"同一目标时刻"的三模型数据行各自调用现有 calc*（评分逻辑零改动），
 //       得出三分数、均值、一致性等级（高/中/低/单模型）。
 // 一致性算法（按确认）：spread = max(score)-min(score)
@@ -2740,7 +2662,6 @@ function enableGo(p){var b=document.getElementById(p+'GB');b.disabled=false;b.st
 // 缺失模型：该模型 r 为 null → 分数 null → 自动剔除，不参与均值与极差；basedOnN 记录有效数。
 // 复用：calcFn 直接传 calcGlow/calcCloud/calcStar/calcAlps；calcArgs 为各自额外参数数组。
 // 不发请求、不改任何 render；数据对齐（按时间挑行）由调用方用 mcPickRowByTime 完成。
-// ══════════════════════════════════════════════════════════════════════
 // 辅助：从某模型的 {rows,...} 里按 ISO 时间取出对应行（用于把三模型对齐到同一时刻）。
 function mcPickRowByTime(modelData, iso){
   if(!modelData || !modelData.rows) return null;
@@ -2779,9 +2700,7 @@ function modelCompareEngine(rByModel, calcFn, calcArgs){
   };
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 📡 模型共识指数（Model Consensus Index）—— 统一组件，首页/详情页/机会日历共用
-// ──────────────────────────────────────────────────────────────────────
 // 同时计算 GFS / ECMWF / ICON 三模型评分，展示各自分数，并按极差判定共识等级：
 //   spread = max(score) - min(score)
 //   spread ≤ 10  → 模型共识高（可信度 高，绿）
@@ -2789,7 +2708,6 @@ function modelCompareEngine(rByModel, calcFn, calcArgs){
 //   spread > 20  → 模型分歧大（可信度 低，红）
 //   有效模型 < 2 → 单模型（灰，无法判断共识）
 // 注意：全站只有本函数判定共识等级（≤10 含 10 为"高"），不要在别处再写一套阈值。
-// ══════════════════════════════════════════════════════════════════════
 function consensusLevel(spread, n){
   if(n<2) return 'single';
   if(spread<=10) return 'high';
@@ -2894,10 +2812,8 @@ function computeConsensus(module, lat, lon, anchorISO, ctx){
 
 // 趋势图（修复对齐）
 var SCALES={c:1,g:1,a:1,s:1};
-// ══════════════════════════════════════════════════════════════════════
 // 📈 摄影时间轴（Photo Timeline）—— 单事件窗口内"时间 → 评分/概率"折线图，
 // 标注【最佳窗口】【次佳窗口】。points: [{label:'18:15', value:60}]，value 0..100。
-// ──────────────────────────────────────────────────────────────────────
 function timelineWindows(points){
   if(!points.length) return {best:null, second:null};
   var peakI=0; points.forEach(function(p,i){if(p.value>points[peakI].value)peakI=i;});
@@ -3024,9 +2940,7 @@ function initZoom(prefix,mode,rows,probFn,daily,innerId,scaleId,scrollId){
   // 不需要在这里每次重绘都重新绑定 mousedown/mousemove，详见该函数顶部的说明注释。
 }
 
-// ══════════════════════════════════════════
 // 🖐️ 趋势图横向拖拽：touch-action 接管 + 事件委托（绑一次，永不重绑，且修复触屏卡死/抽搐）
-// ══════════════════════════════════════════
 // 根因①——你说的"和 Leaflet 地图拖拽 / 浏览器默认上下滚动严重冲突，频繁卡死或抽搐"：
 //   .cscroll 之前没有设置 touch-action，浏览器在手指刚落下的瞬间没法立刻判断这次触摸到底是要
 //   "横向拖图表"还是"纵向滚整个页面"，得拖到第一次 touchmove 才能仲裁——而仲裁的这段时间里，
@@ -3081,9 +2995,7 @@ function bindCscrollDrag(containerId){
   });
 }
 
-// ══════════════════════════════════════════
 // 🗂️ Tab / 按钮 事件委托（替代"每次 render×() 都要重新 querySelector+addEventListener"的旧模式）
-// ══════════════════════════════════════════
 // 旧写法每次重绘都要对 at1~at4 这类按钮重新绑定 click：本身并非经典内存泄漏（innerHTML 整体替换时
 // 旧节点会被浏览器正常 GC，只要没有别的地方还引用着它们），但这是"必须保证每次都整体替换DOM"才
 // 成立的脆弱写法——更要命的是实际症状：每次重绘都把 HTML 字符串里的 tab 硬编码成"第一个 tab
@@ -3124,9 +3036,7 @@ function bindTabs(containerId, state, tabDefs){
   bindDelegate(containerId, map);
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // CONFIG —— 算法可调参数中央配置
-// ──────────────────────────────────────────────────────────────────────
 // 设计原则：这里只收纳「你真正会反复调的顶层旋钮」——各模块的综合权重、
 // 门控/否决系数、加成分值、评分分级阈值。这些改一个就立刻影响 go/no-go 判定。
 //
@@ -3140,7 +3050,6 @@ function bindTabs(containerId, state, tabDefs){
 //   星空 weatherBase 配比 → CONFIG.star.weatherBase
 //   日照金山质量分配比 → CONFIG.alps.quality
 //   各模块评分分级线 → CONFIG.grades
-// ══════════════════════════════════════════════════════════════════════
 var CONFIG = {
   // ── 火烧云 (computeGlowComponents) ──
   glow: {
@@ -3223,9 +3132,7 @@ var CONFIG = {
   }
 };
 
-// ══════════════════════════════════════════════════════════════════════
 // FeatureModel —— 特征化评分引擎（实验性，与旧算法并存，默认关闭）
-// ──────────────────────────────────────────────────────────────────────
 // 回应你的算法级反馈（一①去重复加权 / 一②概率而非bonus / 二云底而非云% /
 // 三乘法连续 / 五Feature统一 / 六Confidence）：
 //
@@ -3239,7 +3146,6 @@ var CONFIG = {
 // ⚠️ 重要：本引擎【未经真实观测校准】。数学上更干净 ≠ 预测更准。它与旧算法并存，
 //   由 SCORING_ENGINE 开关控制；UI 可同时显示新旧分对比，真机验证更优后再切换。
 //   旧的 calcGlow/calcCloud/calcStar/calcAlps 一行未动，随时可退回。
-// ══════════════════════════════════════════════════════════════════════
 var SCORING_ENGINE = lsGet('photoglow_engine','legacy'); // 'legacy'(默认) | 'feature'
 // 切换评分引擎（真机对比用）：浏览器控制台执行 setScoringEngine('feature') 即可开启对比横幅，
 // setScoringEngine('legacy') 退回。选择持久化到 localStorage，刷新后保留。
@@ -3289,14 +3195,12 @@ function sUp(x, x0, x1){ if(x==null) return 0.5; var t=clamp01((x-x0)/(x1-x0)); 
 function sDown(x, x0, x1){ return x==null?0.5:1-sUp(x,x0,x1); }
 
 var FeatureModel = {
-  // ═══════════════════════════════════════════════════════════════════
   // 🔥 火烧云 —— 门控乘法链版
   // 总分 = 100 × Π(门控) × 加权几何平均(软特征)
   // 门控（任一趋 0 → 总分趋 0）：
   //   G1 本地低云（视线遮挡）  G2 上游光路低云（光源切断）
   //   G3 太阳几何窗口          G4 AOD 消光      G5 正在降雨
   // 软特征（几何平均，短板效应）：画布(反射面)、通透度、水汽
-  // ═══════════════════════════════════════════════════════════════════
   glow: function(r, ctx){
     var ch=r.cHigh||0, cm=r.cMid||0, cl=r.cLow||0;
     var gates=[], warnings=[];
@@ -3366,12 +3270,10 @@ var FeatureModel = {
              features:{canvas:fCanvas,air:fAir,moist:fMoist,localLow:gLocalLow,beam:gBeam,sun:gSun,aod:gAod} };
   },
 
-  // ═══════════════════════════════════════════════════════════════════
   // 🌊 云海 —— 门控乘法链版
   // 门控：G1 低云充沛  G2 中高云通透(蓝天反差)  G3 吃席判定(被雾吞没→清零)
   //       G4 边界层风  G5 降雨
   // 软特征：逆温质量、湿度充沛、俯瞰优势（海拔 vs 逆温盖高度的代理研判）
-  // ═══════════════════════════════════════════════════════════════════
   cloud: function(r, elev){
     var gates=[], warnings=[];
     var cl = r.cLow!=null?r.cLow:(r.cloud!=null?r.cloud*0.55:null);   // 分层缺失时以总云量近似
@@ -3437,12 +3339,10 @@ var FeatureModel = {
              features:{inv:fInv,humid:fHumid,vantage:fVantage,lowRich:gLowRich,above:gAbove,engulf:gEngulf,wind:gWind,radAdj:radAdj} };
   },
 
-  // ═══════════════════════════════════════════════════════════════════
   // 🌌 星空 —— 门控乘法链版
   // 门控：G1-3 分层云量（高云高权重）  G4 暗夜  G5 月光（满月在天→归零）
   //       G6 光污染  G7 降雨  G8 结露修正
   // 软特征：透明度（湿度+能见度+AOD）、长曝稳定
-  // ═══════════════════════════════════════════════════════════════════
   star: function(r, moonPh, lp, sunAlt){
     var gates=[], warnings=[];
     var darkF = (typeof starDarkGate==='function') ? starDarkGate(sunAlt) : null;
@@ -3498,12 +3398,10 @@ var FeatureModel = {
              features:{trans:fTrans,wind:fWind3,dark:darkF,cloudLow:gLow,cloudMid:gMid,cloudHigh:gHigh,moon:gMoon,lp:gLp,dew:gDew} };
   },
 
-  // ═══════════════════════════════════════════════════════════════════
   // 🏔️ 日照金山 —— 门控乘法链版
   // 门控：G1 太阳几何(含山顶下沉角)  G2 本地低/中云（近零容忍，陡峭平滑门）
   //       G3 光路低云(扇区)  G4 通透度(能见度×AOD)  G5 雪线  G6 方位偏角  G7 降雨
   // 软特征：海拔差、反差(观拍点在阴影)
-  // ═══════════════════════════════════════════════════════════════════
   alps: function(r, peakElevM, viewerElevM, peakBearingDeg){
     var gates=[], warnings=[];
     var alt = r.sol?r.sol.alt:null;
@@ -3594,9 +3492,7 @@ function computeConfidence(scores){
   return Math.round(clamp01(1 - sd/30)*90 + 10);
 }
 
-// ══════════════════════════════════════════
 // 🌡️ 逆温层 + 高低空温湿差 判定函数（多气压层版）
-// ══════════════════════════════════════════
 // 解决的问题：旧版只看"850hPa温度 > 地面温度"一项就给逆温打分，但这只能说明"低空有一层暖盖子"，
 // 不能说明云海"上下分层"是否够鲜明——真正出片的云海必须同时满足三件事：
 //   ① 逆温（盖子存在，抑制对流，云层才能稳定堆积而不被搅散）
@@ -3606,9 +3502,7 @@ function computeConfidence(scores){
 //
 // 输入 r 需要：temp, rh（地面温度/湿度，已有）+ 新增 t850, rh850, t700, rh700（来自Open-Meteo气压层数据）
 // 任一气压层数据缺失时做保守降级，不会因为缺数据直接判否，但也不会给"高质量"满分认定。
-// ══════════════════════════════════════════════════════════════════════
 // 🏔️ 动态气压层逆温分析（高海拔修复）
-// ──────────────────────────────────────────────────────────────────────
 // 问题：固定用 850hPa 当逆温基准层，在川西/西藏（海拔>2500m，地表气压常<750hPa）会失效——
 //       此时 850hPa 这个层在"地面以下"，t850-tSurf 比较的是地下虚拟层与地表，物理无意义，
 //       导致整个高原区云海判定全部作废。
@@ -3617,7 +3511,6 @@ function computeConfidence(scores){
 //       · 700 <= sp < 850   → 中海拔(约1500-3000m)：850 已贴地/在地下，改用 (700hPa, surface) 与 (500,700)
 //       · sp < 700          → 高海拔(>3000m，川西/藏区)：700 也贴地，改用 (500hPa, surface)
 // 正常干绝热递减率约 6.5°C/1500m≈ 每层间隔；逆温=上层比"按递减率外推的地面温度"更暖。
-// ══════════════════════════════════════════════════════════════════════
 function analyzeInversionLayer(r){
   var tSurf=r.temp, rhSurf=r.rh, sp=(r.sp!=null?r.sp:null);
   var t850=r.t850, t700=r.t700, t500=(r.t500!=null?r.t500:null);
@@ -3689,9 +3582,7 @@ function analyzeInversionLayer(r){
   };
 }
 
-// ══════════════════════════════════════════
 // ☁️ 云海算法 v3（经过仔细校准）
-// ══════════════════════════════════════════
 // 文献依据：
 // - 逆温层是云海形成的关键机制（850hPa温度 > 地面温度）
 // - 地面相对湿度需 ≥ 85% 才能形成稳定雾层
@@ -3840,15 +3731,12 @@ function calcCloud(r, elev){
 }
 function lclH(temp,dew){return Math.max(0,Math.round((temp-dew)*125));}
 
-// ══════════════════════════════════════════════════════════════════════
 // 🎯 光线条件阈值校验（极佳日照金山/火烧云专用提示）
-// ──────────────────────────────────────────────────────────────────────
 // 当某窗口评为"极佳"时，进一步校验是否同时命中"浓郁色彩"的窄带条件：
 //   ① 能见度 15-45km：太通透(>45km)反而大气散射少、色彩单调；太低(<15km)发灰。
 //      15-45km 是气溶胶适中、瑞利散射充分、色彩最浓郁的甜区。
 //   ② 高云 10-40%：有足够卷云/高积云当染色画布，又不至于厚到压暗。
 // 命中则返回提示文案（前端弹长焦建议），否则返回 null。
-// ══════════════════════════════════════════════════════════════════════
 function checkGoldenLightThreshold(r, score, threshold){
   if(score < (threshold||65)) return null;
   var visKm = (r.vis!=null) ? r.vis/1000 : null;
@@ -3866,9 +3754,7 @@ function checkGoldenLightThreshold(r, score, threshold){
   return null;
 }
 
-// ══════════════════════════════════════════
 // 🔥 CloudSea Fire Sky Index v5 — 东南亚/亚洲模块化版
-// ══════════════════════════════════════════
 // 架构：Cloud Score(50%) + Sun Geometry Score(20%) + Atmosphere Score(20%) + Storm Dynamics Score(10%)
 // 相比v4的修正：
 //   ① 高云权重(50%) > 中云权重(25%)——高云（卷云/卷积云/高积云）才是染色的主要载体，
@@ -3910,9 +3796,7 @@ function burstGrade(score){
   return {label:'几乎不可能',color:'#3a5a7a'};
 }
 
-// ══════════════════════════════════════════
 // 🌅 地平线低云"一票否决制"（火烧云·爆烧指数专用）
-// ══════════════════════════════════════════
 // 物理原理：高云再绚烂，只要太阳本体在日出/日落瞬间被地平线附近的低云挡住，
 // 阳光就无法从云层底部"侧逆光打亮"云毯，整场火烧云直接哑火——这是比"高云量不够"更致命的否决项，
 // 它否决的是"光源进不进得来"，而不是"舞台布景好不好看"，所以必须做成强制压低而非加权稀释。
@@ -3942,9 +3826,7 @@ function applyHorizonLowCloudVeto(cLow, sunAz){
   };
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 🌫️ glowAodGate —— 气溶胶光学厚度(AOD 550nm) → 火烧云消光门控
-// ──────────────────────────────────────────────────────────────────────
 // 数据源：Open-Meteo Air Quality API（CAMS 全球模式，~40km 格点，预报 5 天）。
 // 摄影语义（结合米氏散射物理 + 华东实拍经验）：
 //   AOD ≤0.15  高原/雨后级通透 —— 霞色纯净，渐变干净利落
@@ -3955,7 +3837,6 @@ function applyHorizonLowCloudVeto(cLow, sunAz){
 //   ≥1.60      到底 0.30（不归零：沙尘暴日落偶有"血红闷烧"的特殊场景）
 // 爆烧指数用更狠的曲线（mult^1.25）：爆烧的定义就是"通透+染色同时顶级"，对消光更敏感。
 // aod==null（API 失败/超出 CAMS 5 天预报期/首页未接入）→ 中性 1.0，绝不因缺数据罚分。
-// ══════════════════════════════════════════════════════════════════════
 function glowAodGate(aod){
   var A = CONFIG.glow.aod;
   if(aod==null || isNaN(aod)) return {mult:1.0, label:null, color:null, level:'nodata'};
@@ -4184,13 +4065,10 @@ function calcGlow(r, minFromSun, isSunrise, prevRainBonus, lat){
   return computeGlowComponents(r, minFromSun, isSunrise, prevRainBonus, lat).final;
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // ☀️ sunEventAzimuths —— 当季日出/日落方位估算（火烧云/日照金山扇区采样共用）
-// ──────────────────────────────────────────────────────────────────────
 // 儒略日 → 太阳赤纬(简化式,±0.5°) → 经典日出方位公式 cos(A)=−sin(dec)/cos(lat)。
 // A 以正北为 0 从北向东量起；日落方位 = 360−A。南北半球由 cosA 符号自然处理。
 // 用途：确定"光路方向"——沿该方位 50/150km 采样低云，判断日出/日落光束能否穿进来。
-// ══════════════════════════════════════════════════════════════════════
 function sunEventAzimuths(lat, dateOpt){
   // dateOpt：可选。7 天预报的扇区采样几何只请求一次，传"预报窗口中点(+3天)"
   // 可把整周的赤纬偏差从最大 ~3° 降到 ~1.5°；不传保持原行为（当天）。
@@ -4203,7 +4081,6 @@ function sunEventAzimuths(lat, dateOpt){
   return {sr:A, ss:360-A};
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 🔬 评分解释 —— 两段式诚实分解：
 //   ① 加权因子：每个因子给 0..1 的"达成度" q（定性，物理口径与各 calc* 一致）。
 //      【刻意不再】把因子缩放成"相加=总分"的伪加法 —— 真实模型是 加权×门控×否决 的
@@ -4211,7 +4088,6 @@ function sunEventAzimuths(lat, dateOpt){
 //      "某道门控一刀砍掉"，用户会学到错误的因果。
 //   ② 门控/否决：从评分函数同一次计算挂载的真实乘子（comp.gates / r._gates）逐行展示。
 // 同时输出"推荐原因 / 风险因素"。
-// ══════════════════════════════════════════════════════════════════════
 function scoreExplain(module, r, finalScore){
   var ch=r.cHigh||0, cm=r.cMid||0, cl=r.cLow||0;
   var rh=r.rh!=null?r.rh:null;
@@ -4327,9 +4203,7 @@ function scoreBreakdownHTML(module, r, finalScore, accentColor, extras){
 }
 
 
-// ══════════════════════════════════════════
 // ⭐ 星空算法 v3（含波特尔光污染）
-// ══════════════════════════════════════════
 // 影响因素权重（经验+文献）：
 // 云量 40%（最关键，有云=完全看不到）
 // 光污染 22%（城市天空银河不可见）
@@ -4449,9 +4323,7 @@ function calcStar(r, moonPh, lp, sunAlt){
   return score;
 }
 
-// ══════════════════════════════════════════
 // 🏔️ 日照金山算法 v4 (改进)
-// ══════════════════════════════════════════
 // v4 核心改进:
 //   ① 方位角对齐 真正进入评分(原版只在结果展示给警告,评分照样高)
 //   ② 云量按高云/低云分别处理(原版总云量>10% 一刀切判 0,会误杀"15% 高云+5% 低云"的好天气)
@@ -4589,15 +4461,12 @@ function calcAlps(r, peakElevM, viewerElevM, peakBearingDeg){
   return Math.round(Math.min(CONFIG.alps.scoreCap, Math.max(0, raw*100)));
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // ❄️ 雪线分析（0°C 等温线高度 / Freezing Level）—— 日照金山雪况预报
-// ──────────────────────────────────────────────────────────────────────
 // 摄影意义：日照金山的"金"靠的是积雪反射低角度阳光。决定峰顶是雪是石的关键，
 // 是 0°C 等温线高度(freezing level)相对峰顶海拔的位置：
 //   · 0°C 层 明显低于峰顶 → 峰顶在冰点以下，若有降水则补雪，雪线下压 → 雪况好，金山饱满
 //   · 0°C 层 接近/高于峰顶 → 峰顶在 0°C 以上，降水为雨，旧雪消融，雪线退缩 → 山头变黑石
 // fzl 为 Open-Meteo freezinglevel_height(米，海平面起算)；peakElevM 为峰顶海拔。
-// ══════════════════════════════════════════════════════════════════════
 function analyzeSnowLine(fzl, peakElevM, precip){
   if(fzl==null || peakElevM==null) return null;
   var margin = peakElevM - fzl; // 峰顶高出 0°C 层多少米（正=峰顶在冰点下，利于积雪）
@@ -4640,9 +4509,7 @@ function angDiff(a,b){
   return ((a-b)%360+540)%360-180;
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 📐 TerrainHorizonEngine —— 真实地平线遮挡角 → 真实日出/日落（功能层 ⑤）
-// ──────────────────────────────────────────────────────────────────────
 // 定位：摄影辅助估算工具，非专业测绘。沿正东/正西方位用 elevation API 稀疏采样估遮挡角，
 //       误差可能数分钟。懒加载、用户手动触发、不进首页、不写入评分（仅展示叠加）。
 // 复用：destPoint（沿方位取采样点）、terrainGetElev（永久缓存，重复点零请求）、solarPos（求真实时刻）。
@@ -4652,7 +4519,6 @@ function angDiff(a,b){
 //     地球曲率下沉 ≈ d²/(2R)，d 为距离(m)，R=6371km；含大气折射近似(×0.87)。
 //   真实日出 = 太阳高度从下方上穿"东向遮挡角"的时刻（在理论日出附近 ±90 分钟内扫 solarPos）。
 //   真实日落 = 太阳高度下穿"西向遮挡角"的时刻（在理论日落附近扫）。
-// ══════════════════════════════════════════════════════════════════════
 var TH_SAMPLE_DISTS=[0.5,1,2,3,5,7,10,13,16,20,25,30]; // km，由近到远
 function thElevAngle(obsElevM, ptElevM, distKm){
   var R=6371000, d=distKm*1000;
@@ -4740,9 +4606,7 @@ function terrainHorizonEngine(lat, lon, dailyEv, utcOff){
   });
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 🌙 月光地形遮挡引擎（地理高度补偿）—— 任务7
-// ──────────────────────────────────────────────────────────────────────
 // 物理：单纯按"月落时间"判断月光干扰会漏掉一种常见情形——月亮虽在天文地平线以上，
 //       但被相机方位指向的山体挡住，月光照不到机位，此时实际无光害。
 // 方案：沿"月亮方位角"用 thScanBearing 求该方向地形遮挡角(horizon angle)。
@@ -4751,7 +4615,6 @@ function terrainHorizonEngine(lat, lon, dailyEv, utcOff){
 //       命中桶则零请求。整桶结果也落 terrain 永久缓存(kind='moonhorizon:桶')。
 // 用法：异步预热 prewarmMoonHorizon(lat,lon, 夜间若干时刻) 填充缓存，
 //       之后逐时用同步的 moonHorizonGateSync(lat,lon,date) 查询（命中缓存即得）。
-// ══════════════════════════════════════════════════════════════════════
 var MOONHZ_MEM={}; // { "lat,lon|bucket": angleDeg }
 function moonHzBucket(az){ return Math.round(((az%360)+360)%360 / 30) % 12; } // 0..11，每桶30°
 function moonHzKey(lat,lon,bucket){ return (+lat).toFixed(3)+','+(+lon).toFixed(3)+'|'+bucket; }
@@ -4844,11 +4707,8 @@ document.querySelectorAll('.lp-preset').forEach(function(btn){
   });
 });
 
-// ══════════════════════════════════════════════════════════════════════
 // 🗺️ 地图叠加图层 UI 绑定（现仅保留光污染跳转；卫星云图改用主页 Himawari 嵌图）
-// ──────────────────────────────────────────────────────────────────────
 // · 光污染：点按钮跳转 lightpollutionmap.info 并定位到当前坐标（权威底图，100% 可用）。
-// ══════════════════════════════════════════════════════════════════════
 function bindOverlayToggle(mapKey, mapApi, wrapId, satBtnId, viirsBtnId){
   // 光污染：跳转外部权威地图（定位到当前坐标）
   if(viirsBtnId){
@@ -4862,9 +4722,7 @@ function bindOverlayToggle(mapKey, mapApi, wrapId, satBtnId, viirsBtnId){
   }
 }
 
-// ══════════════
 // 云海页面
-// ══════════════
 // ── CloudModule：状态 + 地图选点 + 专有绑定收口于此 ──
 // state 用旧名 cST 做别名导出，下方 runCloud/renderCloud 内的 cST.xxx 不用改。
 var CloudModule = ModuleRegistry.register(createModule({
@@ -5095,9 +4953,7 @@ function renderCloud(rows,daily,elev){
   })();
 }
 
-// ══════════════
 // 火烧云页面
-// ══════════════
 // ── GlowModule ──（默认搜索回调即满足，无专有绑定）
 var GlowModule = ModuleRegistry.register(createModule({
   id:'glow', page:'pgGlow', prefix:'g', accent:'#f5c842',
@@ -5130,7 +4986,6 @@ function runGlow(){
   if(!gST.lat){ showErr('gBNR','请先点击地图选点'); return; }
   var _tok=ModuleRace.begin('glow');   // 竞态守卫
   showLoad('获取火烧云气象数据 + 扇区采样…');
-  // ══════════════════════════════════════════════════════════════════
   // 火烧云扇区采样(关键准确度提升):
   // 原版只看"用户点击点"的云量。但火烧云的物理是"阳光从地平线斜射打到中高云",
   // 决定性因素是日出/日落方向 30~100km 远的云况,而不是头顶。
@@ -5142,7 +4997,6 @@ function runGlow(){
   // 距离调整依据:真正挡住"第一缕/最后一缕阳光"的低云,位于观测点与太阳之间更远的地平线
   // 切线方向上(几何上约 50-150km 外才是日出/日落时太阳光线掠过的近地空域)。30/80km
   // 偏近,常采到"头顶附近"的云而非真正的地平线遮挡层。
-  // ══════════════════════════════════════════════════════════════════
   var lat=gST.lat, lon=gST.lon;
   // 日出/日落方位：共享工具 sunEventAzimuths（与日照金山扇区采样同一实现）
   var _az=sunEventAzimuths(lat, new Date(Date.now()+3*86400000)); // 预报窗口中点(+3天)
@@ -5545,9 +5399,7 @@ window.gDay=function(day){
   document.getElementById('gRes').insertAdjacentHTML('afterbegin',h);
 };
 
-// ══════════════
 // 日照金山页面（极简版：点山峰即分析，系统自动按太阳方位反推最佳观拍位置）
-// ══════════════
 var aST={lat:null,lon:null,model:GLOBAL_MODEL,tier:'all',rows:null,daily:null,peaks:null,
   peakElev:null,baseElev:null,activeTab:null};
 
@@ -5889,9 +5741,7 @@ function runAlpsHorizon(){
   });
 }
 
-// ══════════════
 // 星空页面
-// ══════════════
 var sST={lat:null,lon:null,model:GLOBAL_MODEL,activeTab:null};
 
 // 自动估算光污染等级：双数据源组合判断
@@ -5935,7 +5785,6 @@ function geoLPGuess(lat, lon){
     }).catch(function(){return null;});
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 光污染估算 V2 (2024 年度更新版)
 // 改进：
 // ① 内置中国地级市+省会+主要县城 2024 人口数据（OSM 上中国城镇 population 标签缺失率极高，
@@ -5943,7 +5792,6 @@ function geoLPGuess(lat, lon){
 // ② 距离衰减分段化：近场（<20km）用 2.0，中场（20-80km）用 2.4，远场（>80km）用 2.8
 //    这更贴近 VIIRS 实测的光穹衰减曲线（近场散射主导、远场吸收主导）
 // ③ 高海拔修正强度提升（>3000m 山区，光穹被遮挡更严重）
-// ══════════════════════════════════════════════════════════════════════
 
 // 内置主要城市人口数据库 (2024 年公开数据，单位：人)
 // 用于在 OSM 缺失 population 标签时回填，重点覆盖中国(占 OSM 数据缺失最严重的地区)
@@ -6043,16 +5891,13 @@ function withTimeout(promise, ms){
   return Promise.race([promise, new Promise(function(res){setTimeout(function(){res(null);},ms);})]);
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 🌃 光污染缓存封装 —— 让首页/日历/共识共享同一套真实 lp 估算
-// ──────────────────────────────────────────────────────────────────────
 // 问题：estimateLPFromCities（基于周边城镇人口的真实估算）此前只有星空详情页调用，
 //       首页/日历/共识全部硬编码 lp=4 → 同一地点详情页与首页星空分数打架。
 // 方案：① 0.05° 网格(约5km)取整做 key，localStorage 永久缓存，避免重复打 Overpass；
 //       ② 命中缓存 → 同步返回真值；
 //       ③ 未命中 → 同步返回中性兜底(lp=4)且立刻发起后台估算回填，下次即为真值。
 // 这样首页首屏不被 Overpass 拖慢，又能逐步收敛到真实光污染等级。
-// ══════════════════════════════════════════════════════════════════════
 var LP_CACHE = {};
 (function(){ try{ LP_CACHE = JSON.parse(lsGet('photoglow_lp_cache','{}'))||{}; }catch(e){ LP_CACHE={}; } })();
 function lpCacheKey(lat, lon){ return lat.toFixed(2)+','+lon.toFixed(2); } // ~1km 网格
@@ -6081,15 +5926,6 @@ function resolveLP(lat, lon, viewerElev){
   return 4; // 中性兜底（仅本次，回填后下次即真值）
 }
 
-// ══════════════════════════════════════════════════════════════════════
-// 🔴 已删除：lpFromVIIRSPixel（VIIRS 瓦片像素读取）
-// ──────────────────────────────────────────────────────────────────────
-// 原函数引用了已废弃的 MAP_OVERLAYS.viirs（叠加层移除后为空对象），`ov.maxZoom`
-// 在 Promise executor 内同步抛 TypeError → Promise 立即 reject → 在 Promise.race
-// 中"抢先获胜"，把 .then 链里的城镇人口回退分支一并跳过，导致星空页光污染自动
-// 检测 100% 失败。VIIRS 叠加层早已无瓦片 URL 可读，整条路径删除；
-// autoDetectLP 现直接走 地名判断(geoLPGuess) + 城镇人口光穹(estimateLPFromCities)。
-// ══════════════════════════════════════════════════════════════════════
 
 function autoDetectLP(lat, lon){
   var noteEl=document.getElementById('sLPAuto');
@@ -6098,9 +5934,6 @@ function autoDetectLP(lat, lon){
   // 先拿海拔(用于山区光穹遮挡修正),再请求 Overpass
   return new Promise(function(resolve){fetchElev(lat,lon,function(elev){resolve(elev);});})
     .then(function(viewerElev){
-      // 🔴修复：原先此处先跑 VIIRS 瓦片像素路径，但其引用已废弃的 MAP_OVERLAYS.viirs，
-      //   同步抛错 → race reject → 连"城镇人口回退"一起被跳过，检测永远失败。
-      //   现直接走 地名判断 + 城镇人口光穹 双源估算（互为容错）。
       return Promise.all([
         withTimeout(geoLPGuess(lat,lon),6000),
         withTimeout(estimateLPFromCities(lat,lon,viewerElev||0),9000)
@@ -6370,9 +6203,6 @@ function renderStar(rows,daily,lp,nightAnalyses){
 
   var dayMap={};rows.forEach(function(r){var d=r.time.split('T')[0];if(!dayMap[d])dayMap[d]=[];dayMap[d].push(r);});
 
-  // 每日评分页签已按用户要求移除（2026-07-10）：简版逐小时 calcStar 的"每天21-04点最高分"
-  // 与专业分析报告（精版整夜分析）口径不同、数值不一致，保留两套并列展示只会造成困惑，
-  // 专业分析报告卡已按夜给出综合分，每日网格属重复信息。
   SCALES.s=1;
   var svgH=buildChart(rows,function(r){return r.starScore;},1,daily,'star');
 
@@ -6668,12 +6498,8 @@ function renderWiki(){
   document.getElementById('wikiC').innerHTML=h;
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 📈 准确度页 — 反馈数据分析
-// ══════════════════════════════════════════════════════════════════════
-// ══════════════════════════════════════════════════════════════════════
 // 🔴 fbDataset —— feedback_v1 的统一统计视图
-// ──────────────────────────────────────────────────────────────────────
 // feedback_v1 里共存两类记录（设计如此，为了 PredLog 与即时反馈共享样本池）：
 //   A. 即时反馈（分析页 🔥大烧/🙂一般/👎没 按钮）: {actual:'good'|'bad', grade:'burst'|'ok'|'miss'|'cloudblock'}
 //   B. 回填闭环（首页 🔥爆了/😐一般/❌没戏 卡）  : {pending:true, actual:null→'burst'|'ok'|'miss'}
@@ -6923,9 +6749,7 @@ document.querySelector('[data-page="pgHist"]').addEventListener('click',function
   setTimeout(renderHistory,100);
 });
 
-// ══════════════════════════════════════════════════════════════════════
 // 📅 ICS 日历导出（生成 .ics 文件下载，可导入 Apple Calendar / Google Calendar / Outlook）
-// ══════════════════════════════════════════════════════════════════════
 function toICSDate(d){
   return d.getUTCFullYear()+pad2(d.getUTCMonth()+1)+pad2(d.getUTCDate())+'T'
     +pad2(d.getUTCHours())+pad2(d.getUTCMinutes())+'00Z';
@@ -6985,9 +6809,7 @@ function exportICS(opt){
   },100);
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 🏠 首页 / 摄影师驾驶舱
-// ══════════════════════════════════════════════════════════════════════
 var hST = {
   lat:null, lon:null, name:null,
   favorites: lsParse('photoglow_favorites','[]') || [],
@@ -7462,9 +7284,7 @@ function setHomeLocation(lat, lon, name){
   renderHomeOpps();
 }
 
-// ══════════════════════════════════════════════════════════════════════
 // 📅 PhotoOpportunityEngine —— 未来 7 天最佳摄影日排行（功能层 ③a）
-// ──────────────────────────────────────────────────────────────────────
 // ③a 框架版：先做 火烧云 / 云海 / 日照金山 三题材 + 按"天"排 Top3。
 //   银河题材此版用占位（calcStar 估分），待 ④ MilkyWayEngine 完成后再回接季节门控（③b）。
 // 复用：
@@ -7474,7 +7294,6 @@ function setHomeLocation(lat, lon, name){
 //   - 评分：calcGlow / calcCloud / calcAlps / calcStar，调用参数沿用首页惯例，评分逻辑零改动。
 //   - 等级：scoreToTier（→ 推荐指数星级）。
 // 懒加载：仅在进入"机会日历"页或点刷新时计算；首页不调用、不受影响。
-// ══════════════════════════════════════════════════════════════════════
 var pcST = { cache:{} }; // 坐标 → {ts,data}
 var PC_CACHE_TTL = 30*60*1000;
 function pcPruneCache(){
@@ -8051,12 +7870,10 @@ setTimeout(initHomePage, 200);
 // 应用启动后做一次地形缓存配额检查（LRU 防白屏）
 setTimeout(function(){ try{ checkStorageQuota(); }catch(e){} }, 1500);
 
-// ══════════════════════════════════════════════════════════════════════
 // 📱 移动端 UI 改造
 // 不再用抽屉。改为：用 details 自动折叠 .side 内除"定位 + 主按钮 + 提示卡"以外的内容。
 // 桌面端 CSS 用 display:contents 让 details 透传，永远展开。
 // 移动端 details 默认折叠，只显示"⚙️ 高级参数"标题，点击展开。
-// ══════════════════════════════════════════════════════════════════════
 function wrapAdvParams(){
   document.querySelectorAll('.page > .wrap > .side').forEach(function(side){
     if(side.querySelector(':scope > .adv-params')) return; // 已包装过
