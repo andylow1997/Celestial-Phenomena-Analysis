@@ -78,6 +78,19 @@ rule('second-consensus-threshold', () => {
   return out;
 });
 
+// 规则 5：注释里说"某某_test 自动校验"，就必须真有 tests/某某.test.js。没有测试的断言不能写在注释里。
+rule('phantom-test-claim', () => {
+  const out = [];
+  const testsDir = path.join(path.dirname(file), 'tests');
+  lines.forEach((l, i) => {
+    const m = /^\s*\/\/.*?\b([a-z][a-z0-9]*)_test\b/.exec(l);
+    if (m && !fs.existsSync(path.join(testsDir, m[1] + '.test.js'))) {
+      out.push([i + 1, `注释声称有 ${m[1]}_test，但没有 tests/${m[1]}.test.js：请补上测试，或删掉这句话`]);
+    }
+  });
+  return out;
+});
+
 let failed = 0;
 for (const r of rules) {
   const found = r.fn();
