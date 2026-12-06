@@ -1928,8 +1928,8 @@ function trueUtcDate(localTimeStr, utcOffsetSec){
 // 反向:把真实UTC时刻 + 观测点UTC偏移 → 观测点本地的 "HH:MM" 字符串(供 UI 显示用)
 // ── 原代码直接用 date.getHours() 取出来的是"设备本地"时间,设备时区 ≠ 观测点时区时会显示错。
 function localHM(date, utcOffsetSec){
-  if(!date) return null;
-  var shifted = new Date(date.getTime() + (utcOffsetSec||0)*1000);
+  if(date==null) return null;
+  var shifted = new Date(+date + (utcOffsetSec||0)*1000);
   return pad2(shifted.getUTCHours())+':'+pad2(shifted.getUTCMinutes());
 }
 
@@ -1982,10 +1982,6 @@ function galacticCorePos(date, lat, lon){
 //   照度<25% 仍可接受（细月牙）。
 // ══════════════════════════════════════════════════════════════════════
 var MW_THRESH = { riseSet:0, best:10, archLo:5, archHi:25, vertical:30 };
-function mwLocalHM(date, utcOffsetSec){
-  var shifted=new Date(date.getTime()+(utcOffsetSec||0)*1000);
-  return pad2(shifted.getUTCHours())+':'+pad2(shifted.getUTCMinutes());
-}
 // 从采样序列里提取"满足条件 cond 的连续区间"中跨度最大的一段 → {start,end} | null
 function mwLongestRange(samples, cond){
   var bestS=null,bestE=null,bestLen=-1, curS=null,curE=null;
@@ -2051,7 +2047,7 @@ function milkyWayEngine(nightAnchorUTC, lat, lon, utcOff){
   var bestSample=null;
   var pool = bestRange ? samples.filter(function(s){return s.t>=bestRange.start && s.t<=bestRange.end;}) : samples;
   bestSample = pool.reduce(function(a,b){return (a===null||b.coreAlt>a.coreAlt)?b:a;}, null);
-  var bestTime = bestSample ? mwLocalHM(new Date(bestSample.t), utcOff) : null;
+  var bestTime = bestSample ? localHM(new Date(bestSample.t), utcOff) : null;
   var bestDirection = bestSample ? azToCompass(bestSample.coreAz)+'（方位角约'+Math.round(bestSample.coreAz)+'°）' : null;
   // 构图建议：按最佳时刻核心高度给
   var compositionTip;
@@ -2063,11 +2059,11 @@ function milkyWayEngine(nightAnchorUTC, lat, lon, utcOff){
   }else{
     compositionTip='本夜核心偏低或受光污染/月光影响，建议挑核心最高的时段尝试';
   }
-  function win(r){ return r ? {start:r.start, end:r.end, startHM:mwLocalHM(new Date(r.start),utcOff), endHM:mwLocalHM(new Date(r.end),utcOff)} : null; }
+  function win(r){ return r ? {start:r.start, end:r.end, startHM:localHM(new Date(r.start),utcOff), endHM:localHM(new Date(r.end),utcOff)} : null; }
   return {
     visible:true, note:null,
-    coreRise: coreRise!=null ? mwLocalHM(new Date(coreRise),utcOff) : null,
-    coreSet:  coreSet!=null  ? mwLocalHM(new Date(coreSet),utcOff)  : null,
+    coreRise: coreRise!=null ? localHM(new Date(coreRise),utcOff) : null,
+    coreSet:  coreSet!=null  ? localHM(new Date(coreSet),utcOff)  : null,
     bestWindow: win(bestRange),
     archWindow: win(archRange),
     verticalWindow: win(vertRange),
@@ -2125,8 +2121,7 @@ function himawariTimeCode(stepsBack){
   var hh=d.getUTCHours();
   // 跳过卫星维护时段（02:40-02:50、14:40-14:50 UTC 无图）
   if((hh===2||hh===14) && mm===40){ d=new Date(d.getTime()-20*60000); hh=d.getUTCHours(); mm=Math.floor(d.getUTCMinutes()/10)*10; }
-  function p(n){return (n<10?'0':'')+n;}
-  return p(hh)+p(mm);
+  return pad2(hh)+pad2(mm);
 }
 // 构造完整图片 URL（按回退步数生成对应时刻）
 function himawariUrl(stepsBack){
@@ -2161,9 +2156,9 @@ function renderHimawariBox(box){
   img.onload=function(){
     // 加载成功后显示这张图的 UTC 时刻 + 本地刷新时间
     var code=himawariTimeCode(stepsBack);
-    var now=new Date(); function p(n){return (n<10?'0':'')+n;}
+    var now=new Date();
     cap.innerHTML='🛰️ Himawari-9 卫星云图（东南亚）· 图像时刻 '+code.substr(0,2)+':'+code.substr(2,2)+' UTC · '
-      +'刷新于 '+p(now.getHours())+':'+p(now.getMinutes())+' · © JMA';
+      +'刷新于 '+pad2(now.getHours())+':'+pad2(now.getMinutes())+' · © JMA';
   };
   img.onerror=function(){
     // 最新一张可能还没发布 → 往前回退 10 分钟再试，最多回退 6 次（1 小时）
@@ -4802,11 +4797,6 @@ function thCrossTime(anchorISO, lat, lon, utcOff, blockAng, rising){
   }
   return null;
 }
-function thLocalHM(ms, utcOff){
-  if(ms==null) return null;
-  var shifted=new Date(ms+(utcOff||0)*1000);
-  return pad2(shifted.getUTCHours())+':'+pad2(shifted.getUTCMinutes());
-}
 // 主引擎：lat,lon 观测点；dailyEv={sr,ss} 当天理论日出日落 ISO；utcOff 秒
 // 返回 Promise<{eastBlockAngle,westBlockAngle,theoreticalSunrise,realSunrise,sunriseDelayMin,
 //                theoreticalSunset,realSunset,sunsetDelayMin,basedOnSamples,note,cached}>
@@ -4826,10 +4816,10 @@ function terrainHorizonEngine(lat, lon, dailyEv, utcOff){
       eastBlockAngle: Math.round(eastAng*10)/10,
       westBlockAngle: Math.round(westAng*10)/10,
       theoreticalSunrise: srISO?fmtT(srISO):null,
-      realSunrise: thLocalHM(realSrMs,utcOff),
+      realSunrise: localHM(realSrMs,utcOff),
       sunriseDelayMin: srDelay,
       theoreticalSunset: ssISO?fmtT(ssISO):null,
-      realSunset: thLocalHM(realSsMs,utcOff),
+      realSunset: localHM(realSsMs,utcOff),
       sunsetDelayMin: ssDelay,
       basedOnSamples: TH_SAMPLE_DISTS.length*2,
       note: '估算，非专业测绘',
@@ -7063,17 +7053,15 @@ document.querySelector('[data-page="pgHist"]').addEventListener('click',function
 // ══════════════════════════════════════════════════════════════════════
 // 📅 ICS 日历导出（生成 .ics 文件下载，可导入 Apple Calendar / Google Calendar / Outlook）
 // ══════════════════════════════════════════════════════════════════════
+function toICSDate(d){
+  return d.getUTCFullYear()+pad2(d.getUTCMonth()+1)+pad2(d.getUTCDate())+'T'
+    +pad2(d.getUTCHours())+pad2(d.getUTCMinutes())+'00Z';
+}
 function exportICS(opt){
   var modNames={glow:'🔥火烧云',cloud:'☁️云海',alps:'🏔️日照金山',star:'⭐星空'};
   var mod = modNames[opt.module] || opt.module || '追光';
   var dt = opt.hour ? new Date(opt.hour) : new Date(opt.day+'T05:00:00');
   var dtEnd = new Date(dt.getTime()+60*60*1000);
-
-  function pz(n){return n<10?'0'+n:n;}
-  function toICSDate(d){
-    return d.getUTCFullYear()+pz(d.getUTCMonth()+1)+pz(d.getUTCDate())+'T'
-      +pz(d.getUTCHours())+pz(d.getUTCMinutes())+'00Z';
-  }
 
   var summary = mod+' · '+(opt.name||'追光点')+' ('+opt.score+'分)';
   var descLines = [
@@ -7151,7 +7139,6 @@ function homeFmtDate(d){
   var wkdays=['日','一','二','三','四','五','六'];
   return (dt.getMonth()+1)+'月'+dt.getDate()+'日 周'+wkdays[dt.getDay()];
 }
-function homePad2(n){return n<10?'0'+n:n;}
 
 // 由一条机会(o)派生 computeConsensus 所需的 ctx。
 // 火烧云：anchor 即整点行，minFromSun 用 0 近似（首页粒度为小时，足够判共识）。
@@ -7336,11 +7323,11 @@ function renderHomeIndices(opps){
     if((o.module==='glow'||o.module==='alps') && o.evTime){
       var et=new Date(o.evTime);
       var evLabel = (o.phase&&(o.phase.indexOf('朝')>=0||o.phase.indexOf('日出')>=0))?(L?'sunrise':'日出'):(L?'sunset':'日落');
-      timeHtml='🕐 <span style="font-family:monospace;color:#e8f4ff;">'+homePad2(et.getHours())+':'+homePad2(et.getMinutes())+'</span> '+evLabel;
+      timeHtml='🕐 <span style="font-family:monospace;color:#e8f4ff;">'+pad2(et.getHours())+':'+pad2(et.getMinutes())+'</span> '+evLabel;
     } else if(o.module==='star'){
       timeHtml='🕐 '+(L?'after dark (best when moonless)':'天黑后（无月时段最佳）');
     } else {
-      timeHtml='🕐 <span style="font-family:monospace;color:#e8f4ff;">'+homePad2(dt.getHours())+':'+homePad2(dt.getMinutes())+'</span> '+o.phase;
+      timeHtml='🕐 <span style="font-family:monospace;color:#e8f4ff;">'+pad2(dt.getHours())+':'+pad2(dt.getMinutes())+'</span> '+o.phase;
     }
     h+='<div'+clickAttr+'border:1px solid '+it.color+'33;border-radius:10px;padding:11px 12px;background:linear-gradient(135deg,'+it.color+'0e,transparent);">'
       +'<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'
@@ -7443,12 +7430,12 @@ function renderHomeOppList(){
               if((o.module==='glow'||o.module==='alps') && o.evTime){
                 var et=new Date(o.evTime);
                 var evLabel=(o.phase&&(o.phase.indexOf('朝')>=0||o.phase.indexOf('日出')>=0))?'日出':'日落';
-                return '<span style="font-family:monospace;color:#4ecdc4;">'+homePad2(et.getHours())+':'+homePad2(et.getMinutes())+'</span>　<span style="color:#9ab8c8;">'+evLabel+'</span>';
+                return '<span style="font-family:monospace;color:#4ecdc4;">'+pad2(et.getHours())+':'+pad2(et.getMinutes())+'</span>　<span style="color:#9ab8c8;">'+evLabel+'</span>';
               }
               if(o.module==='star'){
                 return '<span style="color:#9ab8c8;">天黑后（无月时段最佳）</span>';
               }
-              return '<span style="font-family:monospace;color:#4ecdc4;">'+homePad2(dt.getHours())+':'+homePad2(dt.getMinutes())+'</span>　<span style="color:#9ab8c8;">'+o.phase+'</span>';
+              return '<span style="font-family:monospace;color:#4ecdc4;">'+pad2(dt.getHours())+':'+pad2(dt.getMinutes())+'</span>　<span style="color:#9ab8c8;">'+o.phase+'</span>';
             })()
           +'</div>'
           +'<div style="font-size:10px;color:#5a7a9a;margin-top:3px;">点击 → 跳到详细分析页面</div>'
@@ -7559,7 +7546,7 @@ function renderHomeFavorites(){
       oppsEl.innerHTML = '<div class="fav-opp-row" data-mod="'+top.module+'" data-lat="'+fav.lat+'" data-lon="'+fav.lon+'" data-name="'+escHTML(fav.name)+'" '
         +'style="display:flex;align-items:center;gap:9px;padding:7px 9px;background:'+col+'12;border-left:3px solid '+col+';border-radius:5px;cursor:pointer;">'
         +'<div style="font-family:monospace;font-weight:700;color:'+scCol+';font-size:16px;min-width:30px;">'+sc+'</div>'
-        +'<div style="flex:1;font-size:11px;color:#e8f4ff;">'+dayLabel+' '+homePad2(dt.getHours())+':'+homePad2(dt.getMinutes())+' · <span style="color:'+col+';">'+modNames[top.module]+'</span></div>'
+        +'<div style="flex:1;font-size:11px;color:#e8f4ff;">'+dayLabel+' '+pad2(dt.getHours())+':'+pad2(dt.getMinutes())+' · <span style="color:'+col+';">'+modNames[top.module]+'</span></div>'
         +'<span style="font-size:10px;color:#5a7a9a;">点查看 →</span>'
       +'</div>';
 
@@ -7651,7 +7638,7 @@ function pcReason(module, score, phase){
 // 为机会日历某天的代表题材，取一个"整点 ISO 时刻"作为三模型对齐锚点。
 // 返回形如 "2026-06-27T06:00"，与 Open-Meteo hourly.time 同格式（无时区后缀，本地时区）。
 function calConsensusAnchor(d){
-  function iso(hr){ return d.day+'T'+(hr<10?'0'+hr:hr)+':00'; }
+  function iso(hr){ return d.day+'T'+pad2(hr)+':00'; }
   function hourOf(isoStr, dflt){
     if(!isoStr) return dflt;
     var m=/T(\d{2})/.exec(isoStr); return m?parseInt(m[1],10):dflt;
