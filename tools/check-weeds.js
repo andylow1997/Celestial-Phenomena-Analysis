@@ -105,6 +105,39 @@ rule('comment-noise', () => {
   return out;
 });
 
+// 规则 7：:root 里已有的颜色令牌（--gold、--ink-dim …），不要再写死 #十六进制。
+// 存量很多（见 tools/token-hex-baseline.json），所以只许减少、不许增加：
+// 新增会报错；清理后数量变少，也要运行 `npm run check -- --update-baseline` 把基线调低，防止回涨。
+const baselineFile = path.join(__dirname, 'token-hex-baseline.json');
+rule('token-hex', () => {
+  const root = /:root\{([\s\S]*?)\n\}/.exec(src);
+  const tokens = {};
+  const re = /(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\b/g;
+  let m;
+  while ((m = re.exec(root[1]))) tokens[m[2].toLowerCase()] = m[1];
+  const rest = src.slice(0, root.index) + src.slice(root.index + root[0].length);
+  const counts = {};
+  for (const name of Object.values(tokens)) counts[name] = 0;
+  for (const h of rest.match(/#[0-9a-fA-F]{6}\b/g) || []) {
+    const t = tokens[h.toLowerCase()];
+    if (t) counts[t]++;
+  }
+  if (process.argv.includes('--update-baseline')) {
+    fs.writeFileSync(baselineFile, JSON.stringify(counts, null, 2) + '\n');
+    console.log('已更新 tools/token-hex-baseline.json');
+    return [];
+  }
+  const base = JSON.parse(fs.readFileSync(baselineFile, 'utf8'));
+  const out = [];
+  for (const [name, n] of Object.entries(counts)) {
+    const b = base[name] || 0;
+    const hex = Object.keys(tokens).find((k) => tokens[k] === name);
+    if (n > b) out.push([1, `写死的 ${hex} 增加了（${b} → ${n}）：请改用 var(${name})`]);
+    else if (n < b) out.push([1, `${name} 的写死颜色减少了（${b} → ${n}）：请运行 npm run check -- --update-baseline 调低基线`]);
+  }
+  return out;
+});
+
 let failed = 0;
 for (const r of rules) {
   const found = r.fn();
