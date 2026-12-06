@@ -91,6 +91,20 @@ rule('phantom-test-claim', () => {
   return out;
 });
 
+// 规则 6：不要用 ═══ / ─── 画分隔线注释，也不要写"已删除/已移除某某"的墓碑注释。
+// 分隔线靠空行和函数名就够了；删除的历史在 git log 里，不在代码里。
+rule('comment-noise', () => {
+  const out = [];
+  lines.forEach((l, i) => {
+    if (/^\s*\/\/\s*[═─=\-━]{5,}\s*$/.test(l)) {
+      out.push([i + 1, '纯装饰的分隔线注释：请删除（用空行分段，标题注释保留）']);
+    } else if (/^\s*\/\/.*(已删除[：:]|已按用户要求移除)/.test(l)) {
+      out.push([i + 1, '"已删除/已移除"墓碑注释：请删除，历史请查 git log']);
+    }
+  });
+  return out;
+});
+
 let failed = 0;
 for (const r of rules) {
   const found = r.fn();
