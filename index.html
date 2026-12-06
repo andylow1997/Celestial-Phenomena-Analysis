@@ -202,11 +202,11 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
   <span class="nav-logo">🌄</span>
   <span class="nav-brand" id="appTitle">天象分析</span>
   <div class="nav-tabs">
-    <button class="ntab on" data-page="pgHome" style="background:linear-gradient(135deg,rgba(245,200,66,0.18),rgba(249,115,22,0.10));color:#f5c842;">🏠 <span class="t" data-k="navHome">首页</span></button>
+    <button class="ntab on" data-page="pgHome" style="background:linear-gradient(135deg,rgba(245,200,66,0.18),rgba(249,115,22,0.10));color:var(--gold);">🏠 <span class="t" data-k="navHome">首页</span></button>
     <button class="ntab" data-page="pgGlow" style="background:linear-gradient(135deg,rgba(249,115,22,0.18),rgba(245,158,11,0.10));color:#f97316;">🔥 <span class="t" data-k="navGlow">火烧云</span></button>
-    <button class="ntab" data-page="pgCloud" style="background:linear-gradient(135deg,rgba(78,205,196,0.18),rgba(96,165,250,0.10));color:#4ecdc4;">☁️ <span class="t" data-k="navCloud">云海</span></button>
+    <button class="ntab" data-page="pgCloud" style="background:linear-gradient(135deg,rgba(78,205,196,0.18),rgba(96,165,250,0.10));color:var(--accent);">☁️ <span class="t" data-k="navCloud">云海</span></button>
     <button class="ntab" data-page="pgAlps" style="background:linear-gradient(135deg,rgba(245,158,11,0.18),rgba(180,83,9,0.10));color:#f59e0b;">🏔️ <span class="t" data-k="navAlps">日照金山</span></button>
-    <button class="ntab" data-page="pgStar" style="background:linear-gradient(135deg,rgba(167,139,250,0.18),rgba(99,102,241,0.10));color:#a78bfa;">⭐ <span class="t" data-k="navStar">星空</span></button>
+    <button class="ntab" data-page="pgStar" style="background:linear-gradient(135deg,rgba(167,139,250,0.18),rgba(99,102,241,0.10));color:var(--purple);">⭐ <span class="t" data-k="navStar">星空</span></button>
     <button class="ntab" data-page="pgCal" style="background:linear-gradient(135deg,rgba(251,146,60,0.15),rgba(167,139,250,0.10));color:#fb923c;">📅 <span class="t" data-k="navCal">机会日历</span></button>
     <button class="ntab" data-page="pgHist" style="background:linear-gradient(135deg,rgba(34,197,94,0.15),rgba(78,205,196,0.10));color:#22c55e;">📈 <span class="t" data-k="navHist">准确度</span></button>
     <button class="ntab" data-page="pgWiki" style="background:linear-gradient(135deg,rgba(156,163,175,0.15),rgba(107,114,128,0.10));color:#cbd5e1;">📖 <span class="t" data-k="navWiki">百科</span></button>
@@ -226,15 +226,15 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
   <template class="slot-side-extra">
   <div><div class="slabel">海拔配置</div>
     <div class="elvbox">
-      <div><span id="cES" style="font-family:monospace;font-size:26px;font-weight:700;color:#4ecdc4;">—</span><span style="font-size:11px;color:#3a5a7a;margin-left:2px;">m</span></div>
-      <div style="font-size:9.5px;color:#3a5a7a;margin-top:1px;">点击地图自动拾取</div>
+      <div><span id="cES" style="font-family:monospace;font-size:26px;font-weight:700;color:var(--accent);">—</span><span style="font-size:11px;color:var(--ink-faint);margin-left:2px;">m</span></div>
+      <div style="font-size:9.5px;color:var(--ink-faint);margin-top:1px;">点击地图自动拾取</div>
       <div style="display:flex;gap:4px;margin-top:7px;align-items:center;"><input type="number" id="cEI" class="inp" placeholder="手动修正" style="flex:1;padding:5px 7px;"/><button class="adj" id="cAM">−</button><button class="adj" id="cAP">+</button></div>
     </div>
   </div>
   </template>
   <!-- slot-body-extra：主区独有部分（选点提示 banner，放在地图与结果区之间） -->
   <template class="slot-body-extra">
-  <div class="bnr" id="cBNR" style="background:rgba(78,205,196,0.07);border:1px solid rgba(78,205,196,0.18);color:#4ecdc4;"></div>
+  <div class="bnr" id="cBNR" style="background:rgba(78,205,196,0.07);border:1px solid rgba(78,205,196,0.18);color:var(--accent);"></div>
   </template>
 </div>
 
@@ -266,9 +266,9 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
   <div style="background:linear-gradient(135deg,rgba(245,158,11,0.08),rgba(249,115,22,0.05));border:1px solid rgba(245,158,11,0.25);border-radius:10px;padding:11px;">
     <div style="font-size:11.5px;font-weight:600;color:#f59e0b;margin-bottom:5px;">🎯 极简模式</div>
     <div style="font-size:10.5px;color:#9ab8c8;line-height:1.7;">
-      点地图选你想拍的<b style="color:#f5c842;">山峰位置</b>，系统自动：<br>
+      点地图选你想拍的<b style="color:var(--gold);">山峰位置</b>，系统自动：<br>
       ① 从 OSM 数据获取实际海拔<br>
-      ② 按当日太阳方位反推<b style="color:#4ecdc4;">最佳观拍朝向</b><br>
+      ② 按当日太阳方位反推<b style="color:var(--accent);">最佳观拍朝向</b><br>
       ③ 直接告诉你"这座山能不能拍到日照金山"
     </div>
   </div>
@@ -280,21 +280,21 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
         <input type="number" id="aPkHigh" class="inp" value="5000" min="500" max="9000"/>
       </div>
       <div>
-        <div style="font-size:9.5px;color:#4ecdc4;margin-bottom:3px;">观拍点海拔 m</div>
+        <div style="font-size:9.5px;color:var(--accent);margin-bottom:3px;">观拍点海拔 m</div>
         <input type="number" id="aPkLow" class="inp" value="2500" min="0" max="9000"/>
       </div>
     </div>
-    <div style="font-size:9px;color:#3a5a7a;margin-top:5px;line-height:1.6;">系统自动从 Open-Elevation 取山峰真实海拔；观拍点默认为"山下 2500m 左右"的合理推断。如果你知道实际观拍点海拔可手动改。</div>
+    <div style="font-size:9px;color:var(--ink-faint);margin-top:5px;line-height:1.6;">系统自动从 Open-Elevation 取山峰真实海拔；观拍点默认为"山下 2500m 左右"的合理推断。如果你知道实际观拍点海拔可手动改。</div>
     <input type="hidden" id="aPkMid" value="3500"/>
   </div>
-  <div id="aAutoNote" style="font-size:9.5px;color:#4ecdc4;line-height:1.6;display:none;background:rgba(78,205,196,0.06);border:1px solid rgba(78,205,196,0.18);border-radius:6px;padding:6px 8px;"></div>
+  <div id="aAutoNote" style="font-size:9.5px;color:var(--accent);line-height:1.6;display:none;background:rgba(78,205,196,0.06);border:1px solid rgba(78,205,196,0.18);border-radius:6px;padding:6px 8px;"></div>
   </template>
   <!-- slot-body-top：极简流程卡（放在地图之前） -->
   <template class="slot-body-top">
   <div class="alps-info-card">
     <div style="font-size:12px;font-weight:600;color:#f97316;margin-bottom:6px;">🏔️ 极简流程</div>
     <div style="font-size:11px;color:#9ab8c8;line-height:1.8;">
-      <b style="color:#f5c842;">点地图上你想拍的那座山</b> → 系统自动判断这 7 天里该山能不能拍到日照金山。<br>
+      <b style="color:var(--gold);">点地图上你想拍的那座山</b> → 系统自动判断这 7 天里该山能不能拍到日照金山。<br>
       系统会根据每天太阳实际的方位/仰角，反推你应该站在山的哪一侧拍，无需手动指定。
     </div>
   </div>
@@ -312,7 +312,7 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
   <template class="slot-side-extra">
   <div>
     <div class="slabel">光污染等级（波特尔）</div>
-    <div id="sLPAuto" style="font-size:9.5px;color:#4ecdc4;margin-bottom:6px;line-height:1.6;background:rgba(78,205,196,0.06);border:1px solid rgba(78,205,196,0.18);border-radius:6px;padding:6px 8px;">📍 点击地图后将结合OSM城市人口/距离数据+地名分析自动估算光污染等级</div>
+    <div id="sLPAuto" style="font-size:9.5px;color:var(--accent);margin-bottom:6px;line-height:1.6;background:rgba(78,205,196,0.06);border:1px solid rgba(78,205,196,0.18);border-radius:6px;padding:6px 8px;">📍 点击地图后将结合OSM城市人口/距离数据+地名分析自动估算光污染等级</div>
     <select id="sLP" class="inp" style="cursor:pointer;">
       <option value="1">1级 — 极暗天（沙漠/高原）</option>
       <option value="2">2级 — 真正黑暗（偏远山区）</option>
@@ -324,13 +324,13 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
       <option value="8">8级 — 城市天空</option>
       <option value="9">9级 — 市中心</option>
     </select>
-    <div id="sLPNote" style="font-size:9.5px;color:#3a5a7a;margin-top:4px;"></div>
-    <div style="font-size:9px;color:#3a5a7a;margin-top:3px;">⬆️ 自动检测仅供参考。可手动修正,或用快捷选择:</div>
+    <div id="sLPNote" style="font-size:9.5px;color:var(--ink-faint);margin-top:4px;"></div>
+    <div style="font-size:9px;color:var(--ink-faint);margin-top:3px;">⬆️ 自动检测仅供参考。可手动修正,或用快捷选择:</div>
     <div style="display:flex;gap:4px;margin-top:6px;flex-wrap:wrap;">
-      <button class="lp-preset" data-lp="2" style="flex:1;min-width:60px;padding:6px 4px;border-radius:6px;border:1px solid rgba(167,139,250,0.3);background:rgba(167,139,250,0.05);color:#a78bfa;cursor:pointer;font-size:10px;">🌌 暗夜区<br><span style="font-size:8px;opacity:0.7;">无人区/沙漠</span></button>
+      <button class="lp-preset" data-lp="2" style="flex:1;min-width:60px;padding:6px 4px;border-radius:6px;border:1px solid rgba(167,139,250,0.3);background:rgba(167,139,250,0.05);color:var(--purple);cursor:pointer;font-size:10px;">🌌 暗夜区<br><span style="font-size:8px;opacity:0.7;">无人区/沙漠</span></button>
       <button class="lp-preset" data-lp="3" style="flex:1;min-width:60px;padding:6px 4px;border-radius:6px;border:1px solid rgba(99,102,241,0.3);background:rgba(99,102,241,0.05);color:#6366f1;cursor:pointer;font-size:10px;">⭐ 乡村<br><span style="font-size:8px;opacity:0.7;">偏远村镇</span></button>
-      <button class="lp-preset" data-lp="5" style="flex:1;min-width:60px;padding:6px 4px;border-radius:6px;border:1px solid rgba(245,200,66,0.3);background:rgba(245,200,66,0.05);color:#f5c842;cursor:pointer;font-size:10px;">🌆 郊区<br><span style="font-size:8px;opacity:0.7;">县城附近</span></button>
-      <button class="lp-preset" data-lp="7" style="flex:1;min-width:60px;padding:6px 4px;border-radius:6px;border:1px solid rgba(232,115,74,0.3);background:rgba(232,115,74,0.05);color:#e8734a;cursor:pointer;font-size:10px;">🏙️ 市郊<br><span style="font-size:8px;opacity:0.7;">大城周边</span></button>
+      <button class="lp-preset" data-lp="5" style="flex:1;min-width:60px;padding:6px 4px;border-radius:6px;border:1px solid rgba(245,200,66,0.3);background:rgba(245,200,66,0.05);color:var(--gold);cursor:pointer;font-size:10px;">🌆 郊区<br><span style="font-size:8px;opacity:0.7;">县城附近</span></button>
+      <button class="lp-preset" data-lp="7" style="flex:1;min-width:60px;padding:6px 4px;border-radius:6px;border:1px solid rgba(232,115,74,0.3);background:rgba(232,115,74,0.05);color:var(--warm);cursor:pointer;font-size:10px;">🏙️ 市郊<br><span style="font-size:8px;opacity:0.7;">大城周边</span></button>
       <button class="lp-preset" data-lp="9" style="flex:1;min-width:60px;padding:6px 4px;border-radius:6px;border:1px solid rgba(239,68,68,0.3);background:rgba(239,68,68,0.05);color:#ef4444;cursor:pointer;font-size:10px;">🌃 市区<br><span style="font-size:8px;opacity:0.7;">城市中心</span></button>
     </div>
   </div>
@@ -347,17 +347,17 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
     <!-- 顶部：位置与时间 -->
     <div id="homeLocCard" style="background:linear-gradient(135deg,rgba(245,200,66,0.10),rgba(78,205,196,0.06));border:1px solid rgba(245,200,66,0.3);border-radius:12px;padding:14px 16px;margin-bottom:12px;">
       <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-        <div style="font-size:13px;color:#f5c842;font-weight:600;flex:1;min-width:0;">
+        <div style="font-size:13px;color:var(--gold);font-weight:600;flex:1;min-width:0;">
           📍 <span id="homeLocName">正在定位…</span>
         </div>
-        <button id="homeChangeLoc" style="padding:6px 12px;border-radius:7px;border:1px solid rgba(78,205,196,0.4);background:rgba(78,205,196,0.08);color:#4ecdc4;cursor:pointer;font-size:11px;font-weight:600;">📍 换位置</button>
+        <button id="homeChangeLoc" style="padding:6px 12px;border-radius:7px;border:1px solid rgba(78,205,196,0.4);background:rgba(78,205,196,0.08);color:var(--accent);cursor:pointer;font-size:11px;font-weight:600;">📍 换位置</button>
       </div>
       <div id="homeLocCoord" style="font-size:10.5px;color:#9ab8c8;margin-top:6px;line-height:1.7;"></div>
       <div id="homeLocPicker" style="display:none;margin-top:10px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08);">
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button id="homeUseGPS" style="padding:7px 12px;border-radius:7px;border:1px solid rgba(34,197,94,0.4);background:rgba(34,197,94,0.08);color:#22c55e;cursor:pointer;font-size:11px;">🛰️ 用 GPS 定位</button>
-          <input id="homeSearchInput" placeholder="或输入地名（如：成都、丽江）" style="flex:1;min-width:160px;padding:7px 10px;border-radius:7px;border:1px solid #1a2f4a;background:rgba(255,255,255,0.03);color:#e8f4ff;font-size:11px;"/>
-          <button id="homeSearchBtn" style="padding:7px 12px;border-radius:7px;border:1px solid rgba(78,205,196,0.4);background:rgba(78,205,196,0.08);color:#4ecdc4;cursor:pointer;font-size:11px;">🔍 搜</button>
+          <input id="homeSearchInput" placeholder="或输入地名（如：成都、丽江）" style="flex:1;min-width:160px;padding:7px 10px;border-radius:7px;border:1px solid var(--line-2);background:rgba(255,255,255,0.03);color:var(--ink);font-size:11px;"/>
+          <button id="homeSearchBtn" style="padding:7px 12px;border-radius:7px;border:1px solid rgba(78,205,196,0.4);background:rgba(78,205,196,0.08);color:var(--accent);cursor:pointer;font-size:11px;">🔍 搜</button>
         </div>
       </div>
     </div>
@@ -379,36 +379,36 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
     <!-- 早晚一眼速览（今早/今晚/明早/明晚 火烧云 + 今晚银河）-->
     <div style="display:flex;align-items:center;gap:6px;margin:18px 0 8px;">
       <span style="font-size:14px;">🎯</span>
-      <span style="font-weight:600;font-size:13px;color:#e8f4ff;"><span class="t" data-k="homeOverview">今早晚明早晚一眼速览</span></span>
+      <span style="font-weight:600;font-size:13px;color:var(--ink);"><span class="t" data-k="homeOverview">今早晚明早晚一眼速览</span></span>
     </div>
     <div id="homeIndices">
-      <div style="text-align:center;padding:18px 16px;color:#5a7a9a;font-size:11.5px;"><span class="t" data-k="setLocFirst">请先设置位置…</span></div>
+      <div style="text-align:center;padding:18px 16px;color:var(--ink-dim);font-size:11.5px;"><span class="t" data-k="setLocFirst">请先设置位置…</span></div>
     </div>
 
     <!-- 今晚明早最佳机会 -->
     <div style="display:flex;align-items:center;gap:6px;margin:18px 0 8px;flex-wrap:wrap;">
       <span style="font-size:14px;">🌟</span>
-      <span style="font-weight:600;font-size:13px;color:#e8f4ff;"><span class="t" data-k="homeNext48">接下来 48 小时的最佳机会</span></span>
+      <span style="font-weight:600;font-size:13px;color:var(--ink);"><span class="t" data-k="homeNext48">接下来 48 小时的最佳机会</span></span>
       <div style="margin-left:auto;display:flex;gap:4px;align-items:center;">
-        <span style="font-size:9.5px;color:#5a7a9a;"><span class="t" data-k="sortBy">排序</span></span>
-        <button class="opp-sort on" id="oppSortScore" style="padding:3px 9px;border-radius:6px;border:1px solid #1a2f4a;background:rgba(245,200,66,0.08);color:#f5c842;cursor:pointer;font-size:10px;"><span class="t" data-k="sortScore">按评分</span></button>
-        <button class="opp-sort" id="oppSortConf" style="padding:3px 9px;border-radius:6px;border:1px solid #1a2f4a;background:transparent;color:#5a7a9a;cursor:pointer;font-size:10px;"><span class="t" data-k="sortConf">按可信度</span></button>
+        <span style="font-size:9.5px;color:var(--ink-dim);"><span class="t" data-k="sortBy">排序</span></span>
+        <button class="opp-sort on" id="oppSortScore" style="padding:3px 9px;border-radius:6px;border:1px solid var(--line-2);background:rgba(245,200,66,0.08);color:var(--gold);cursor:pointer;font-size:10px;"><span class="t" data-k="sortScore">按评分</span></button>
+        <button class="opp-sort" id="oppSortConf" style="padding:3px 9px;border-radius:6px;border:1px solid var(--line-2);background:transparent;color:var(--ink-dim);cursor:pointer;font-size:10px;"><span class="t" data-k="sortConf">按可信度</span></button>
       </div>
     </div>
     <div id="homeOpps">
-      <div style="text-align:center;padding:30px 16px;color:#5a7a9a;font-size:12px;">请先设置位置…</div>
+      <div style="text-align:center;padding:30px 16px;color:var(--ink-dim);font-size:12px;">请先设置位置…</div>
     </div>
 
     <!-- 常去地点 -->
     <div style="display:flex;align-items:center;gap:6px;margin:22px 0 8px;justify-content:space-between;">
       <div style="display:flex;align-items:center;gap:6px;">
         <span style="font-size:14px;">📌</span>
-        <span style="font-weight:600;font-size:13px;color:#e8f4ff;"><span class="t" data-k="homeFav">常去地点</span></span>
+        <span style="font-weight:600;font-size:13px;color:var(--ink);"><span class="t" data-k="homeFav">常去地点</span></span>
       </div>
-      <button id="homeAddFav" style="padding:5px 11px;border-radius:6px;border:1px solid rgba(167,139,250,0.4);background:rgba(167,139,250,0.08);color:#a78bfa;cursor:pointer;font-size:10.5px;">+ 加当前位置为常去</button>
+      <button id="homeAddFav" style="padding:5px 11px;border-radius:6px;border:1px solid rgba(167,139,250,0.4);background:rgba(167,139,250,0.08);color:var(--purple);cursor:pointer;font-size:10.5px;">+ 加当前位置为常去</button>
     </div>
     <div id="homeFavorites">
-      <div style="text-align:center;padding:18px 16px;color:#5a7a9a;font-size:11.5px;line-height:1.8;background:rgba(255,255,255,0.02);border:1px dashed rgba(255,255,255,0.08);border-radius:9px;">
+      <div style="text-align:center;padding:18px 16px;color:var(--ink-dim);font-size:11.5px;line-height:1.8;background:rgba(255,255,255,0.02);border:1px dashed rgba(255,255,255,0.08);border-radius:9px;">
         还没有收藏的常去地点<br>
         <span style="font-size:10px;">设置位置后点上面的"+ 加当前位置为常去"按钮</span>
       </div>
@@ -417,17 +417,17 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
     <!-- 快捷入口 -->
     <div style="display:flex;align-items:center;gap:6px;margin:22px 0 8px;">
       <span style="font-size:14px;">⚡</span>
-      <span style="font-weight:600;font-size:13px;color:#e8f4ff;"><span class="t" data-k="homeQuick">快捷入口</span></span>
+      <span style="font-weight:600;font-size:13px;color:var(--ink);"><span class="t" data-k="homeQuick">快捷入口</span></span>
     </div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;">
-      <button class="quick-btn" data-jump="pgGlow" style="padding:14px 12px;border-radius:9px;border:1px solid rgba(249,115,22,0.3);background:linear-gradient(135deg,rgba(249,115,22,0.10),rgba(245,158,11,0.05));color:#f97316;cursor:pointer;font-size:12px;font-weight:600;text-align:left;line-height:1.5;">🔥 火烧云<br><span style="font-size:9.5px;color:#5a7a9a;font-weight:normal;">日出日落霞光预测</span></button>
-      <button class="quick-btn" data-jump="pgAlps" style="padding:14px 12px;border-radius:9px;border:1px solid rgba(245,158,11,0.3);background:linear-gradient(135deg,rgba(245,158,11,0.10),rgba(180,83,9,0.05));color:#f59e0b;cursor:pointer;font-size:12px;font-weight:600;text-align:left;line-height:1.5;">🏔️ 日照金山<br><span style="font-size:9.5px;color:#5a7a9a;font-weight:normal;">点山就能分析</span></button>
-      <button class="quick-btn" data-jump="pgStar" style="padding:14px 12px;border-radius:9px;border:1px solid rgba(167,139,250,0.3);background:linear-gradient(135deg,rgba(167,139,250,0.10),rgba(99,102,241,0.05));color:#a78bfa;cursor:pointer;font-size:12px;font-weight:600;text-align:left;line-height:1.5;">⭐ 星空<br><span style="font-size:9.5px;color:#5a7a9a;font-weight:normal;">银河月相光污染</span></button>
-      <button class="quick-btn" data-jump="pgCloud" style="padding:14px 12px;border-radius:9px;border:1px solid rgba(78,205,196,0.3);background:linear-gradient(135deg,rgba(78,205,196,0.10),rgba(96,165,250,0.05));color:#4ecdc4;cursor:pointer;font-size:12px;font-weight:600;text-align:left;line-height:1.5;">☁️ 云海<br><span style="font-size:9.5px;color:#5a7a9a;font-weight:normal;">山顶云海概率</span></button>
-      <button class="quick-btn" data-jump="pgHist" style="padding:14px 12px;border-radius:9px;border:1px solid rgba(34,197,94,0.3);background:linear-gradient(135deg,rgba(34,197,94,0.10),rgba(78,205,196,0.05));color:#22c55e;cursor:pointer;font-size:12px;font-weight:600;text-align:left;line-height:1.5;">📈 准确度<br><span style="font-size:9.5px;color:#5a7a9a;font-weight:normal;">你的反馈统计</span></button>
+      <button class="quick-btn" data-jump="pgGlow" style="padding:14px 12px;border-radius:9px;border:1px solid rgba(249,115,22,0.3);background:linear-gradient(135deg,rgba(249,115,22,0.10),rgba(245,158,11,0.05));color:#f97316;cursor:pointer;font-size:12px;font-weight:600;text-align:left;line-height:1.5;">🔥 火烧云<br><span style="font-size:9.5px;color:var(--ink-dim);font-weight:normal;">日出日落霞光预测</span></button>
+      <button class="quick-btn" data-jump="pgAlps" style="padding:14px 12px;border-radius:9px;border:1px solid rgba(245,158,11,0.3);background:linear-gradient(135deg,rgba(245,158,11,0.10),rgba(180,83,9,0.05));color:#f59e0b;cursor:pointer;font-size:12px;font-weight:600;text-align:left;line-height:1.5;">🏔️ 日照金山<br><span style="font-size:9.5px;color:var(--ink-dim);font-weight:normal;">点山就能分析</span></button>
+      <button class="quick-btn" data-jump="pgStar" style="padding:14px 12px;border-radius:9px;border:1px solid rgba(167,139,250,0.3);background:linear-gradient(135deg,rgba(167,139,250,0.10),rgba(99,102,241,0.05));color:var(--purple);cursor:pointer;font-size:12px;font-weight:600;text-align:left;line-height:1.5;">⭐ 星空<br><span style="font-size:9.5px;color:var(--ink-dim);font-weight:normal;">银河月相光污染</span></button>
+      <button class="quick-btn" data-jump="pgCloud" style="padding:14px 12px;border-radius:9px;border:1px solid rgba(78,205,196,0.3);background:linear-gradient(135deg,rgba(78,205,196,0.10),rgba(96,165,250,0.05));color:var(--accent);cursor:pointer;font-size:12px;font-weight:600;text-align:left;line-height:1.5;">☁️ 云海<br><span style="font-size:9.5px;color:var(--ink-dim);font-weight:normal;">山顶云海概率</span></button>
+      <button class="quick-btn" data-jump="pgHist" style="padding:14px 12px;border-radius:9px;border:1px solid rgba(34,197,94,0.3);background:linear-gradient(135deg,rgba(34,197,94,0.10),rgba(78,205,196,0.05));color:#22c55e;cursor:pointer;font-size:12px;font-weight:600;text-align:left;line-height:1.5;">📈 准确度<br><span style="font-size:9.5px;color:var(--ink-dim);font-weight:normal;">你的反馈统计</span></button>
     </div>
 
-    <div style="margin-top:18px;font-size:10px;color:#3a5a7a;text-align:center;line-height:1.7;">
+    <div style="margin-top:18px;font-size:10px;color:var(--ink-faint);text-align:center;line-height:1.7;">
       数据本地存储，关闭网站不会上传任何信息
     </div>
   </div>
@@ -440,12 +440,12 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
     <div style="font-size:11.5px;font-weight:600;color:#22c55e;margin-bottom:5px;">📈 准确度统计</div>
     <div style="font-size:10.5px;color:#9ab8c8;line-height:1.7;">
       这页根据你在各模块按下的 👍/👎 反馈，统计算法的<b style="color:#22c55e;">预测准确率</b>。<br>
-      <span style="color:#5a7a9a;">准确 = 预测分高且看到了 ✓，或预测分低且没看到 ✓（算法正确判断"拍不到"也算对）。只有"高分却没看到"和"低分却看到了"才算预测失败。</span><br>
+      <span style="color:var(--ink-dim);">准确 = 预测分高且看到了 ✓，或预测分低且没看到 ✓（算法正确判断"拍不到"也算对）。只有"高分却没看到"和"低分却看到了"才算预测失败。</span><br>
       数据完全在你浏览器本地，不上传。
     </div>
   </div>
   <button class="gobtn" id="hGB" style="background:linear-gradient(135deg,#22c55e,#16a34a);">📈 刷新统计</button>
-  <button id="hExport" style="padding:8px;border:1px solid rgba(167,139,250,0.4);background:rgba(167,139,250,0.08);color:#a78bfa;border-radius:7px;cursor:pointer;font-size:11px;">💾 导出反馈数据 (JSON)</button>
+  <button id="hExport" style="padding:8px;border:1px solid rgba(167,139,250,0.4);background:rgba(167,139,250,0.08);color:var(--purple);border-radius:7px;cursor:pointer;font-size:11px;">💾 导出反馈数据 (JSON)</button>
   <button id="hClear" style="padding:8px;border:1px solid rgba(239,68,68,0.4);background:rgba(239,68,68,0.06);color:#ef4444;border-radius:7px;cursor:pointer;font-size:11px;">🗑️ 清空所有反馈</button>
 </div>
 <div class="body">
@@ -462,7 +462,7 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
         <button id="calRefresh" style="padding:6px 12px;border-radius:7px;border:1px solid rgba(251,146,60,0.4);background:rgba(251,146,60,0.08);color:#fb923c;cursor:pointer;font-size:11px;font-weight:600;">🔄 刷新</button>
       </div>
       <div id="calLoc" style="font-size:10.5px;color:#9ab8c8;margin-top:6px;line-height:1.7;"></div>
-      <div style="font-size:9.5px;color:#5a7a9a;margin-top:5px;line-height:1.6;">综合火烧云 · 云海 · 日照金山 · 银河，自动挑出最值得出门的日子。位置取自首页设置。</div>
+      <div style="font-size:9.5px;color:var(--ink-dim);margin-top:5px;line-height:1.6;">综合火烧云 · 云海 · 日照金山 · 银河，自动挑出最值得出门的日子。位置取自首页设置。</div>
     </div>
     <div id="calTop3"></div>
     <div id="calAll"></div>
@@ -472,7 +472,7 @@ tr.galwin td:first-child{box-shadow:inset 3px 0 0 var(--purple);}
 <!-- ══ 百科 ══ -->
 <div class="page" id="pgWiki"><div style="padding:13px 16px;"><div id="wikiC"></div></div></div>
 
-<div id="loadEl"><div class="spinner"></div><div id="loadMsg" style="color:#4ecdc4;font-size:12px;"></div></div>
+<div id="loadEl"><div class="spinner"></div><div id="loadMsg" style="color:var(--accent);font-size:12px;"></div></div>
 
 <script>
 'use strict';
